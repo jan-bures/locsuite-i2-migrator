@@ -59,7 +59,7 @@ Packages/dev.janbures.locsuite.i2-migrator/
 3. **Apply (Non-Destructive Option):**
    - Create/update `Locale` assets and `StringTableCollection`s (preserving existing Unity entries on re-run via idempotent upsert).
    - Wire `LocalizeStringEvent` / `LocalizeSpriteEvent` (with option to keep I2 components disabled during verification or remove them cleanly).
-   - Export `LocSuite_I2MigrationReport.md` and `.json` with every migrated item, every C# callsite needing manual swap, and every I2 secondary font override (noting per-language font switching as the next step in **LocSuite**).
+   - Export `migration-report.md` and `migration-report.json` with every migrated item, every C# callsite needing manual swap, and every I2 secondary font override (noting per-language font switching as the next step in **LocSuite**).
 
 ## 4. Verification Matrix
 
