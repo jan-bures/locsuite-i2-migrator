@@ -4,6 +4,8 @@ Free, open-source (MIT) Unity 6 Editor tool for migrating **I2 Localization** pr
 
 Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 
+![Editor window workflow demo](docs/media/workflow-demo.gif)
+
 ## Why This Exists
 
 I2 Localization has not received updates since September 2024, and its Google Sheets sync is broken. Migrating an existing Unity project to `com.unity.localization` manually is slow and error-prone: terms, language codes, parameter syntax, and hundreds of scene/prefab `Localize` components all have to be converted cleanly.
@@ -14,16 +16,36 @@ LocSuite I2 Migrator handles the migration without requiring a compile-time depe
 - Maps I2 languages to Unity `Locale` assets and creates `StringTableCollection` assets (single table or split by key prefix).
 - Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}` and flags I2-specific plural/gender/callback patterns for manual review.
 - Scans scenes and prefabs for `I2.Loc.Localize` components (`TMP_Text`, legacy `Text`, `Image`, `SpriteRenderer`) and converts them to `LocalizeStringEvent` / `LocalizeSpriteEvent` with a dry-run diff preview first.
-- Exposes a headless batchmode API and NUnit test suite verified on Unity 6 (`6000.3` and `6000.6`).
+- Always dry-run first: every migration produces a reviewable plan plus `migration-report.json` / `migration-report.md` before touching assets.
+
+## Two ways to run it
+
+- **Editor window** — **Window > LocSuite > I2 Migrator** walks you through four steps: `1. Source` → `2. Preview` → `3. Migrate` → `4. Report`. The dry-run preview is strictly read-only, goes stale when you change sources or options, and migration only ever applies the exact plan you reviewed. Removing I2 components after migration is off by default.
+- **Headless batchmode CLI** — `I2MigratorCli.RunFromCommandLine` via `-executeMethod`, with `--*` flags for sources, modes, table splitting, locale maps, and review gating, plus exit codes `0`/`1`/`2` for CI. A PowerShell wrapper ships in [`scripts/run-i2-migration.ps1`](scripts/run-i2-migration.ps1).
+
+Full walkthrough — install, both workflows, flags, and how to read the reports — is in **[docs/getting-started.md](docs/getting-started.md)**.
+
+## Install
+
+Add via UPM Git URL (or `Packages/manifest.json`):
+
+```json
+"dev.janbures.locsuite.i2-migrator": "https://github.com/jan-bures/locsuite-i2-migrator.git?path=/Packages/dev.janbures.locsuite.i2-migrator"
+```
 
 ## Requirements
 
-- Unity **6000.0** or later (verified on `6000.3.11f1` and `6000.6.8f1`)
-- `com.unity.localization` **1.5.14** or later
+| | |
+|---|---|
+| **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
+| **Verified Editor versions** | `6000.3.11f1` and `6000.6.8f1` |
+| **Dependencies** | `com.unity.localization` **1.5.14**, `com.unity.ugui` **2.0.0** |
+
+The `6000.0` floor is the declared minimum; the tool is *verified* on the two Editor versions listed above. The package is Editor-only — zero runtime overhead, zero player-build cost.
 
 ## Status
 
-In active development. See [`docs/architecture.md`](docs/architecture.md) for the technical design.
+Release candidate v1.0.0 prep is tracked in milestone M4. The Editor window, headless CLI, and a 300-test NUnit EditMode suite are verified in batchmode on `6000.3.11f1` and `6000.6.8f1`. See [`docs/architecture.md`](docs/architecture.md) for the technical design.
 
 ## License
 

@@ -12,7 +12,7 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 - Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}`.
 - Flags I2-specific constructs (custom plurals/gender, font overrides, callbacks, `LocalizationManager` callsites) in a manual-review report.
 - Scans scenes and prefabs for `I2.Loc.Localize` components and rewrites them to `LocalizeStringEvent` / `LocalizeSpriteEvent`.
-- Always dry-run first: every migration produces a reviewable plan and diff before touching assets.
+- Always dry-run first: every migration produces a reviewable plan and `migration-report.json` / `migration-report.md` before touching assets.
 
 ## Requirements
 
@@ -26,13 +26,56 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 
 ## Install
 
-Add via UPM (`package.json` or Git URL):
+Add via UPM (`package.json` or **Window > Package Manager > + > Add package from git URL**):
 
 ```json
 "dev.janbures.locsuite.i2-migrator": "https://github.com/jan-bures/locsuite-i2-migrator.git?path=/Packages/dev.janbures.locsuite.i2-migrator"
 ```
 
-The UI Toolkit Editor window (**Window > LocSuite > I2 Migrator**) and the headless batchmode CLI entry point are upcoming (planned for M3) and are not part of this package yet. This milestone provides the Editor-only package scaffold, the clean-room I2 data model, the Unity YAML and CSV/TSV parsers, and the Smart String parameter converter.
+## Usage
+
+### Editor window
+
+Open **Window > LocSuite > I2 Migrator**. The window walks through four steps:
+
+1. **Source** — add I2 assets, prefabs, scenes, or CSV/TSV exports and configure migration options (table split, locale overrides, Smart Strings, scanning).
+2. **Preview** — run a strictly read-only dry run and review the exact plan plus manual review items. Changing sources or options marks the preview stale.
+3. **Migrate** — apply the exact reviewed plan. Removing I2 components afterward is opt-in (off by default).
+4. **Report** — review results and export `migration-report.json` / `migration-report.md`.
+
+### Headless CLI
+
+Invoke in batchmode for CI or scripted runs:
+
+```powershell
+& "C:\Program Files\Unity\Hub\Editor\6000.3.11f1\Editor\Unity.exe" `
+    -batchmode -nographics -quit `
+    -projectPath "D:\Projects\MyGame" `
+    -executeMethod LocSuite.I2Migrator.Editor.Batch.I2MigratorCli.RunFromCommandLine `
+    --source "Assets/I2/Terms.csv" --mode execute `
+    --report-dir "Reports/Migration"
+```
+
+The CLI always dry-runs first; `--mode execute` applies the reviewed plan. Key flags:
+
+| Flag | Meaning |
+|---|---|
+| `--source <path>` | I2 source file (repeatable, required) |
+| `--mode dry-run\|execute` | Preview (default) or apply |
+| `--output-dir`, `--report-dir` | Output and report folders |
+| `--split single\|prefix\|regex`, `--default-table`, `--custom-regex` | Table partitioning |
+| `--locale-map <i2=unity>` | Locale code override (repeatable) |
+| `--smart-strings` / `--no-smart-strings` | Smart String conversion (default on) |
+| `--preserve-existing` / `--overwrite-existing` | Keep existing entries on rerun (default preserve) |
+| `--remove-i2-components` | Remove I2 components after migration (default off) |
+| `--include-disabled-languages` | Migrate I2-disabled languages (default off) |
+| `--scan-scenes` / `--no-scan-scenes`, `--scan-scripts` / `--no-scan-scripts` | Scene/prefab and C# scanning (default on) |
+| `--asset-root`, `--explicit-asset`, `--explicit-script` | Scan scope (repeatable) |
+| `--fail-on-review` | Exit 2 when action-required review items remain |
+
+Exit codes: **0** success, **1** failure, **2** success with action-required review items (with `--fail-on-review`).
+
+A PowerShell wrapper is included at [`scripts/run-i2-migration.ps1`](../../../scripts/run-i2-migration.ps1) in the repository.
 
 ## Footprint
 
