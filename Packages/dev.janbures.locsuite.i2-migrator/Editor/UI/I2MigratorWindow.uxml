@@ -129,7 +129,7 @@
                         <Label text="Migration applies the exact dry-run plan you reviewed. It never plans again behind your back." class="locsuite-help-text" />
                         <Label name="migrate-plan-summary-text" class="locsuite-summary-text" />
                         <Label name="migrate-destructive-indicator" class="locsuite-status-label" />
-                        <Label name="migrate-manual-review-reminder" class="locsuite-warning-text" />
+                        <Label name="migrate-manual-review-reminder" class="locsuite-warning-text locsuite-warning-note" />
                         <VisualElement name="migrate-stale-warning" class="locsuite-state-banner locsuite-state-error">
                             <Label text="The reviewed plan is stale or missing." class="locsuite-state-title" />
                             <Label text="Re-run the read-only dry-run preview before applying anything." class="locsuite-state-details" />

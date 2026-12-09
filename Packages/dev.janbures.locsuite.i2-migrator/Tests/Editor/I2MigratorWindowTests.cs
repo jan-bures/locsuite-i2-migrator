@@ -10,6 +10,7 @@ using UnityEditor;
 using UnityEditor.Localization;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
+using UnityEngine;
 using UnityEngine.Localization;
 using UnityEngine.Localization.Tables;
 using UnityEngine.UIElements;
@@ -324,7 +325,9 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             string reportSummary = window.rootVisualElement.Q<Label>("report-summary-text").text;
             StringAssert.Contains("Migration completed without errors", reportSummary);
+            StringAssert.Contains("Applied changes:", reportSummary);
             StringAssert.Contains("Created locale assets", reportSummary);
+            StringAssert.Contains("Reviewed plan counts:", reportSummary);
             Label badge = window.rootVisualElement.Q<Label>("report-status-badge");
             Assert.That(badge.text, Is.EqualTo("Applied with manual review"));
             Assert.That(badge.ClassListContains("locsuite-badge-warning"), Is.True);
@@ -476,6 +479,88 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void SavingScannedPrefabAfterPreview_InvalidatesPreviewDisablesAndBlocksApply()
+        {
+            string prefabPath = _tempRoot + "/ScannedObject.prefab";
+            GameObject prefabRoot = new GameObject("ScannedObject");
+            try
+            {
+                PrefabUtility.SaveAsPrefabAsset(prefabRoot, prefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(prefabRoot);
+            }
+            AssetDatabase.Refresh();
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            window.rootVisualElement.Q<Toggle>("scan-scenes-prefabs-toggle").value = true;
+            window.rootVisualElement.Q<TextField>("asset-search-roots-field").value = _tempRoot;
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+
+            GameObject prefabContents = PrefabUtility.LoadPrefabContents(prefabPath);
+            try
+            {
+                prefabContents.name = "ScannedObjectSavedAfterPreview";
+                PrefabUtility.SaveAsPrefabAsset(prefabContents, prefabPath);
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(prefabContents);
+            }
+
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False, "Saving a scanned prefab after preview must invalidate the reviewed plan.");
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            StringAssert.Contains("scene or prefab", window.rootVisualElement.Q<Label>("preview-freshness-details").text);
+
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null, "Apply must remain blocked when a scanned prefab changed after preview.");
+        }
+
+        [Test]
+        public void DestinationAssetAddedOrModifiedAfterPreview_InvalidatesPreviewAndBlocksApply()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+
+            AssetDatabase.CreateFolder(_tempRoot, "Generated");
+            string localeAssetPath = _tempRoot + "/Generated/ExistingLocale.asset";
+            Locale existingLocale = Locale.CreateLocale(new LocaleIdentifier("en"));
+            AssetDatabase.CreateAsset(existingLocale, localeAssetPath);
+            AssetDatabase.SaveAssets();
+
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False, "Adding a destination Localization asset after preview must invalidate the reviewed plan.");
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            StringAssert.Contains("Destination Localization asset", window.rootVisualElement.Q<Label>("preview-freshness-details").text);
+
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null, "Apply must remain blocked when a destination asset is added after preview.");
+
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+
+            File.AppendAllText(FullPath(localeAssetPath), "\n# Modified after preview\n");
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False, "Modifying a destination Localization asset after preview must invalidate the reviewed plan.");
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null);
+        }
+
+        [Test]
         public void WorkflowChrome_StepPillsFootersAdvancedFoldoutAndNarrowWidthInvariants_ArePresent()
         {
             I2MigratorWindow window = OpenWindow();
@@ -530,6 +615,84 @@ namespace LocSuite.I2Migrator.Editor.Tests
             StringAssert.Contains("flex-wrap: wrap", uss);
             StringAssert.Contains("min-width: 0", uss);
             StringAssert.Contains("width: 22px", uss);
+        }
+
+        [Test]
+        public void LocaleOverrideAddRow_InputFieldsExposeVisibleFlexibleInputs()
+        {
+            I2MigratorWindow window = OpenWindow();
+            string uss = File.ReadAllText(Path.Combine(ResolvePackageRoot(), "Editor/UI/I2MigratorWindow.uss"));
+            string[] fieldNames = { "new-i2-code-field", "new-unity-code-field" };
+            for (int i = 0; i < fieldNames.Length; i++)
+            {
+                TextField field = window.rootVisualElement.Q<TextField>(fieldNames[i]);
+                Assert.NotNull(field, fieldNames[i]);
+                VisualElement input = field.Q(className: "unity-text-field__input");
+                Assert.NotNull(input, fieldNames[i] + " must expose its editable input element.");
+                Assert.That(field.ClassListContains("locsuite-code-field"), Is.True, fieldNames[i]);
+            }
+
+            StringAssert.Contains("flex-direction: column", uss);
+            StringAssert.Contains("min-width: 110px", uss);
+            StringAssert.Contains("min-width: 90px", uss);
+            StringAssert.Contains("flex-grow: 1", uss);
+            StringAssert.Contains("height: 22px", uss);
+            StringAssert.Contains("align-self: flex-end", uss);
+        }
+
+        [Test]
+        public void InlineErrorAndWarningColors_AreThemeSpecific()
+        {
+            I2MigratorWindow window = OpenWindow();
+            Assert.NotNull(window.LoadedStyleSheet);
+            string uss = File.ReadAllText(Path.Combine(ResolvePackageRoot(), "Editor/UI/I2MigratorWindow.uss"));
+            StringAssert.Contains(".locsuite-theme-light .locsuite-inline-error", uss);
+            StringAssert.Contains("rgb(156, 28, 22)", uss);
+            StringAssert.Contains(".locsuite-theme-dark .locsuite-inline-error", uss);
+            StringAssert.Contains("rgb(245, 130, 120)", uss);
+            StringAssert.Contains(".locsuite-theme-light .locsuite-warning-note", uss);
+            StringAssert.Contains("rgb(125, 78, 8)", uss);
+        }
+
+        [Test]
+        public void TypedProjectPathsWithParentTraversal_SetInlineErrorsAndDisablePreview()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            Button previewCta = window.rootVisualElement.Q<Button>("source-next-preview-button");
+
+            TextField output = window.rootVisualElement.Q<TextField>("output-directory-field");
+            output.value = "Assets/../Outside";
+            window.RefreshWorkflowStateForTests();
+            StringAssert.Contains("inside Assets", window.rootVisualElement.Q<Label>("output-dir-inline-error").text);
+            Assert.That(previewCta.enabledSelf, Is.False);
+
+            output.value = _tempRoot + "/Generated";
+            TextField roots = window.rootVisualElement.Q<TextField>("asset-search-roots-field");
+            roots.value = "Assets/../Outside";
+            window.RefreshWorkflowStateForTests();
+            StringAssert.Contains("inside Assets", window.rootVisualElement.Q<Label>("asset-roots-inline-error").text);
+            Assert.That(previewCta.enabledSelf, Is.False);
+        }
+
+        [Test]
+        public void ReportFolderTypedAsExistingFile_SetsInlineErrorAndDisablesPreview()
+        {
+            string reportFileDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteUiReportFile_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(reportFileDirectory);
+            _extraTempDirectories.Add(reportFileDirectory);
+            string reportFilePath = Path.Combine(reportFileDirectory, "migration-report.txt");
+            File.WriteAllText(reportFilePath, "existing file");
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            window.rootVisualElement.Q<TextField>("report-output-directory-field").value = reportFilePath.Replace('\\', '/');
+            window.RefreshWorkflowStateForTests();
+
+            StringAssert.Contains("existing file", window.rootVisualElement.Q<Label>("report-dir-inline-error").text);
+            Assert.That(window.rootVisualElement.Q<Button>("source-next-preview-button").enabledSelf, Is.False);
         }
 
         [Test]
@@ -671,6 +834,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 Assert.NotNull(row);
                 Assert.That(row.ClassListContains("locsuite-option-row"), Is.True, toggleNames[i]);
                 Assert.That(row.focusable, Is.True, toggleNames[i]);
+                Assert.That(toggle.focusable, Is.False, toggleNames[i] + " must not create a second tab stop.");
+                Assert.That(toggle.tabIndex, Is.EqualTo(-1), toggleNames[i]);
                 Assert.That(row.childCount, Is.EqualTo(2));
                 Assert.That(row[1].ClassListContains("locsuite-option-content"), Is.True, toggleNames[i]);
                 Assert.That(HasDescendantWithClass(row[1], "locsuite-option-title"), Is.True, toggleNames[i]);
@@ -690,6 +855,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
             SendClick(convertRow);
             Assert.That(convert.value, Is.EqualTo(initial));
 
+            SendKeyDown(convertRow, UnityEngine.KeyCode.Tab);
+            Assert.That(convert.value, Is.EqualTo(initial), "Tab must move focus without toggling the shared option row.");
             SendKeyDown(convertRow, UnityEngine.KeyCode.Space);
             Assert.That(convert.value, Is.EqualTo(!initial), "Space must toggle the focused shared option row.");
             SendKeyDown(convertRow, UnityEngine.KeyCode.Return);
