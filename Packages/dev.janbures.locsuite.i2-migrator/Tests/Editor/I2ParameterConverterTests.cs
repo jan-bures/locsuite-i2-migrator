@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using LocSuite.I2Migrator.Editor.Model;
 using LocSuite.I2Migrator.Editor.Parsing;
@@ -152,16 +151,17 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [Test]
         public void Convert_FlagsPluralTags()
         {
-            ParameterConversionResult result = I2ParameterConverter.Convert("{[COUNT]} [i2p_One] apple [i2p_Other] apples");
+            const string input = "{[COUNT]} [i2p_One] apple [i2p_Other] apples";
 
-            Assert.That(result.ConvertedText, Is.EqualTo("{COUNT} [i2p_One] apple [i2p_Other] apples"));
-            Assert.That(result.IsSmart, Is.True);
-            List<ManualReviewItem> pluralItems = result.ReviewItems
-                .Where(item => item.Category == ManualReviewCategory.PluralRule)
-                .ToList();
-            Assert.That(pluralItems.Count, Is.EqualTo(2));
-            Assert.That(pluralItems[0].Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
-            StringAssert.Contains("i2p_One", pluralItems[0].OriginalValue);
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.PluralRule));
+            Assert.That(result.ReviewItems[0].Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+            Assert.That(result.ReviewItems[0].OriginalValue, Is.EqualTo(input));
         }
 
         [Test]
@@ -172,9 +172,9 @@ namespace LocSuite.I2Migrator.Editor.Tests
             ParameterConversionResult result = I2ParameterConverter.Convert(input);
 
             Assert.That(result.IsSmart, Is.False);
-            Assert.That(
-                result.ReviewItems.Count(item => item.Category == ManualReviewCategory.PluralRule),
-                Is.EqualTo(7));
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.PluralRule));
         }
 
         [Test]
@@ -385,18 +385,17 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
-        public void Convert_CombinesParameterConversionWithTagReviewItems()
+        public void Convert_PluralTagBlocksParameterPromotion()
         {
-            ParameterConversionResult result = I2ParameterConverter.Convert(
-                "{[PLAYER]} has [i2p_One] an apple [i2p_Other] apples");
+            const string input = "{[PLAYER]} has [i2p_One] an apple [i2p_Other] apples";
 
-            Assert.That(result.ConvertedText, Is.EqualTo("{PLAYER} has [i2p_One] an apple [i2p_Other] apples"));
-            Assert.That(result.IsSmart, Is.True);
-            CollectionAssert.AreEqual(new[] { "PLAYER" }, result.ParameterNames);
-            Assert.That(result.ReviewItems.Count, Is.EqualTo(2));
-            Assert.That(
-                result.ReviewItems.Count(item => item.Category == ManualReviewCategory.PluralRule),
-                Is.EqualTo(2));
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.PluralRule));
         }
 
         [Test]
@@ -438,12 +437,14 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
-        public void Convert_RecognisesTagsInsideConvertedStringsOnlyOnce()
+        public void Convert_PluralTagReviewStaysSingleRegardlessOfTagCount()
         {
             ParameterConversionResult result = I2ParameterConverter.Convert("{[A]} [i2p_Other] x");
 
             int pluralCount = result.ReviewItems.Count(item => item.Category == ManualReviewCategory.PluralRule);
             Assert.That(pluralCount, Is.EqualTo(1));
+            Assert.That(result.ConvertedText, Is.EqualTo("{[A]} [i2p_Other] x"));
+            Assert.That(result.IsSmart, Is.False);
         }
 
         [Test]
@@ -533,6 +534,242 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(result.ConvertedText, Is.EqualTo("{[outer {[Item1]}"));
             Assert.IsEmpty(result.ParameterNames);
             Assert.IsTrue(result.ReviewItems.Exists(r => r.Severity == ManualReviewSeverity.ActionRequired));
+        }
+
+        [Test]
+        public void Convert_PluralContract_KeepsFullInputAndCitesDuplicateTags()
+        {
+            const string input = "{[COUNT]} items\r\n[i2p_One]one item[I2P_ONE]again";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                input,
+                "Dialogue/AppleCount",
+                "en",
+                "Assets/Localization/I2Languages.asset");
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+
+            ManualReviewItem item = result.ReviewItems[0];
+            Assert.That(item.Category, Is.EqualTo(ManualReviewCategory.PluralRule));
+            Assert.That(item.Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+            Assert.That(item.OriginalValue, Is.EqualTo(input));
+            Assert.That(item.TermKey, Is.EqualTo("Dialogue/AppleCount"));
+            Assert.That(item.LocaleCode, Is.EqualTo("en"));
+            Assert.That(item.SourcePath, Is.EqualTo("Assets/Localization/I2Languages.asset"));
+            StringAssert.Contains("i2p_One", item.Details);
+            StringAssert.Contains("I2P_ONE", item.Details);
+            StringAssert.Contains("duplicated", item.Details);
+            StringAssert.Contains(
+                "The runtime binding and numeric type of placeholder `COUNT` cannot be verified statically.",
+                item.Details);
+
+            StringAssert.Contains("{count:plural:one item|{} items}", item.SuggestedAction);
+            StringAssert.Contains("numeric `count`", item.SuggestedAction);
+            Assert.That(item.SuggestedAction, Does.Not.Contain("Paid"));
+            Assert.That(item.SuggestedAction, Does.Not.Contain("paid"));
+            Assert.That(item.SuggestedAction, Does.Not.Contain("upgrade"));
+            Assert.That(item.Details, Does.Not.Contain("Paid"));
+        }
+
+        [TestCase("[i2p_Plural] default")]
+        [TestCase("[i2p_Zero] zero")]
+        [TestCase("[i2p_One] one")]
+        [TestCase("[i2p_Two] two")]
+        [TestCase("[i2p_Few] few")]
+        [TestCase("[i2p_Many] many")]
+        [TestCase("[i2p_Other] other")]
+        [TestCase("[i2P_Plural] mixed case")]
+        [TestCase("[I2P_ONE] uppercase")]
+        [TestCase("[i2p_Custom] custom")]
+        [TestCase("[i2p_] empty")]
+        public void Convert_LeavesEveryClosedPluralTagUnresolved(string tagText)
+        {
+            string input = "{[COUNT]} " + tagText;
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.PluralRule));
+            Assert.That(result.ReviewItems[0].Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+            Assert.That(result.ReviewItems[0].OriginalValue, Is.EqualTo(input));
+        }
+
+        [Test]
+        public void Convert_LeavesUnterminatedPluralTagUnresolved()
+        {
+            const string input = "{[COUNT]} [i2p_One";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].OriginalValue, Is.EqualTo(input));
+            StringAssert.Contains("i2p_One", result.ReviewItems[0].Details);
+            StringAssert.Contains("closing `]`", result.ReviewItems[0].Details);
+        }
+
+        [Test]
+        public void Convert_PluralTagBlocksPromotionForExistingSmartInput()
+        {
+            const string input = "{count:plural:one|other} [i2p_One] apple";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input, null, null, null, true);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Convert_ReportsEveryPluralBlockerInOneReviewItem()
+        {
+            const string input = "{[SCORE]} {[BONUS]} [i2p_Zero] zero | [i2p_Other] many {literal} C:\\temp";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input, "UI/Score", "cs", "Assets/Synthetic.asset");
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+
+            string details = result.ReviewItems[0].Details;
+            StringAssert.Contains("The plural count could be `SCORE` or `BONUS`.", details);
+            StringAssert.Contains("`[i2p_Other]` has no documented I2 branch meaning.", details);
+            StringAssert.Contains("No `[i2p_Plural]` general default branch is present", details);
+            StringAssert.Contains("`|`", details);
+            StringAssert.Contains("`{`", details);
+            StringAssert.Contains("`}`", details);
+            StringAssert.Contains("`\\`", details);
+            StringAssert.Contains("split or break", details);
+        }
+
+        [Test]
+        public void Convert_ReportsZeroCountPlaceholders()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("[i2p_One] apple");
+
+            StringAssert.Contains("No count placeholder was found", result.ReviewItems[0].Details);
+        }
+
+        [Test]
+        public void Convert_ReportsUnknownPluralTagNames()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "{[COUNT]} [i2p_Custom] one [i2p_] two");
+
+            string details = result.ReviewItems[0].Details;
+            StringAssert.Contains("`[i2p_Custom]` has no documented branch meaning.", details);
+            StringAssert.Contains("`[i2p_]` has no documented branch meaning.", details);
+            Assert.That(details, Does.Not.Contain("`[i2p_Plural]` has no documented"));
+        }
+
+        [Test]
+        public void Convert_ReportsExplicitDefaultBranch()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "[i2p_Plural] default [i2p_One] one");
+
+            string details = result.ReviewItems[0].Details;
+            StringAssert.Contains("The explicit `[i2p_Plural]` general default branch is present.", details);
+            Assert.That(details, Does.Not.Contain("No `[i2p_Plural]` general default branch"));
+        }
+
+        [Test]
+        public void Convert_ReportsUnsafeLiteralCharactersOutsidePlaceholders()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "{[COUNT]} [i2p_One] pipe | brace { } slash \\");
+
+            string details = result.ReviewItems[0].Details;
+            StringAssert.Contains("`|`", details);
+            StringAssert.Contains("`{`", details);
+            StringAssert.Contains("`}`", details);
+            StringAssert.Contains("`\\`", details);
+            StringAssert.Contains("split or break", details);
+        }
+
+        [Test]
+        public void TryCreatePluralReview_ReturnsNullWhenNoPluralTagExists()
+        {
+            Assert.That(I2ParameterConverter.TryCreatePluralReview(null), Is.Null);
+            Assert.That(I2ParameterConverter.TryCreatePluralReview(string.Empty), Is.Null);
+            Assert.That(I2ParameterConverter.TryCreatePluralReview("{[COUNT]} [i2g_Male] text"), Is.Null);
+            Assert.That(I2ParameterConverter.TryCreatePluralReview("i2p_One] no opening bracket"), Is.Null);
+            Assert.That(I2ParameterConverter.TryCreatePluralReview("[i2p"), Is.Null);
+        }
+
+        [Test]
+        public void TryCreatePluralReview_DetectsUnterminatedTagWithoutClosingBracket()
+        {
+            ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview(
+                "before [i2p_Many",
+                "UI/Key",
+                "cs",
+                "Assets/x.asset");
+
+            Assert.That(item, Is.Not.Null);
+            Assert.That(item.Category, Is.EqualTo(ManualReviewCategory.PluralRule));
+            Assert.That(item.Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+            Assert.That(item.OriginalValue, Is.EqualTo("before [i2p_Many"));
+            Assert.That(item.TermKey, Is.EqualTo("UI/Key"));
+            Assert.That(item.LocaleCode, Is.EqualTo("cs"));
+            Assert.That(item.SourcePath, Is.EqualTo("Assets/x.asset"));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("en")]
+        [TestCase("en-US")]
+        [TestCase("en_US")]
+        [TestCase("EN-us")]
+        public void TryCreatePluralReview_UsesEnglishSuggestedAction(string localeCode)
+        {
+            ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview("[i2p_One]", null, localeCode, null);
+
+            Assert.That(item, Is.Not.Null);
+            StringAssert.Contains("{count:plural:one item|{} items}", item.SuggestedAction);
+            StringAssert.Contains("select separate localized entries in code", item.SuggestedAction);
+        }
+
+        [Test]
+        public void TryCreatePluralReview_UsesLocaleSpecificSuggestedAction()
+        {
+            ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview("[i2p_One]", null, "cs", null);
+
+            Assert.That(item, Is.Not.Null);
+            StringAssert.Contains("locale 'cs'", item.SuggestedAction);
+            StringAssert.Contains("plural rule for 'cs'", item.SuggestedAction);
+            Assert.That(item.SuggestedAction, Does.Not.Contain("{count:plural:"));
+        }
+
+        [Test]
+        public void TryCreatePluralReview_ReportsAllNamedTagsWithoutUnknownWording()
+        {
+            foreach (string tag in new[]
+                     {
+                         "Plural", "Zero", "One", "Two", "Few", "Many"
+                     })
+            {
+                ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview(
+                    "{[COUNT]} [i2p_" + tag + "] form");
+                Assert.That(item, Is.Not.Null);
+                Assert.That(
+                    item.Details,
+                    Does.Not.Contain("has no documented branch meaning"),
+                    "Known plural tag '" + tag + "' must not be reported as unknown.");
+            }
+
+            ManualReviewItem other = I2ParameterConverter.TryCreatePluralReview("{[COUNT]} [i2p_Other] form");
+            Assert.That(other, Is.Not.Null);
+            Assert.That(other.Details, Does.Not.Contain("has no documented branch meaning"));
+            StringAssert.Contains("has no documented I2 branch meaning", other.Details);
         }
     }
 }

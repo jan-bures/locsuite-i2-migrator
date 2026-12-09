@@ -1,6 +1,9 @@
+using System;
+using System.Globalization;
 using LocSuite.I2Migrator.Editor.Parsing;
 using NUnit.Framework;
 using UnityEngine.Localization.SmartFormat;
+using UnityEngine.Localization.SmartFormat.Core.Formatting;
 
 namespace LocSuite.I2Migrator.Editor.Tests
 {
@@ -25,6 +28,24 @@ namespace LocSuite.I2Migrator.Editor.Tests
             }
 
             return formatter.Format(result.ConvertedText, args);
+        }
+
+        private static void AssertPluralForms(
+            string locale,
+            string format,
+            int[] counts,
+            string[] expected)
+        {
+            SmartFormatter formatter = NewFormatter();
+            CultureInfo culture = CultureInfo.GetCultureInfo(locale);
+            for (int i = 0; i < counts.Length; i++)
+            {
+                string actual = formatter.Format(culture, format, new { count = counts[i] });
+                Assert.That(
+                    actual,
+                    Is.EqualTo(expected[i]),
+                    "locale '" + locale + "', count " + counts[i] + ", format '" + format + "'");
+            }
         }
 
         [Test]
@@ -122,10 +143,13 @@ namespace LocSuite.I2Migrator.Editor.Tests
             string formatted = string.Empty;
             Assert.DoesNotThrow(() =>
             {
-                formatted = NewFormatter().Format(result.ConvertedText, new { count = 1 });
+                formatted = NewFormatter().Format(
+                    CultureInfo.GetCultureInfo("en"),
+                    result.ConvertedText,
+                    new { count = 1 });
             });
 
-            Assert.That(formatted, Is.Not.Empty);
+            Assert.That(formatted, Is.EqualTo("You have one apple"));
         }
 
         [Test]
@@ -162,6 +186,156 @@ namespace LocSuite.I2Migrator.Editor.Tests
             string formatted = NewFormatter().Format(result.ConvertedText, new { Item1 = "Alice" });
 
             Assert.That(formatted, Is.EqualTo("Show {{braces}} Alice"));
+        }
+
+        [Test]
+        public void Plural_English_SelectsOneAndOther_ForBothAliases()
+        {
+            int[] counts = { 0, 1, 2, 3, 5, 21 };
+            string[] expected = { "OTHER", "ONE", "OTHER", "OTHER", "OTHER", "OTHER" };
+
+            AssertPluralForms("en", "{count:plural:ONE|OTHER}", counts, expected);
+            AssertPluralForms("en", "{count:p:ONE|OTHER}", counts, expected);
+        }
+
+        [Test]
+        public void Plural_French_SelectsOneForZeroAndOne_ForBothAliases()
+        {
+            int[] counts = { 0, 1, 2, 3, 5, 21 };
+            string[] expected = { "ONE", "ONE", "OTHER", "OTHER", "OTHER", "OTHER" };
+
+            AssertPluralForms("fr", "{count:plural:ONE|OTHER}", counts, expected);
+            AssertPluralForms("fr", "{count:p:ONE|OTHER}", counts, expected);
+        }
+
+        [Test]
+        public void Plural_Czech_SelectsOneFewAndRest_ForBothAliases()
+        {
+            int[] counts = { 0, 1, 2, 3, 5, 21 };
+            string[] expected = { "REST", "ONE", "FEW", "FEW", "REST", "REST" };
+
+            AssertPluralForms("cs", "{count:plural:ONE|FEW|REST}", counts, expected);
+            AssertPluralForms("cs", "{count:p:ONE|FEW|REST}", counts, expected);
+        }
+
+        [Test]
+        public void Plural_Russian_SelectsOneFewAndRest_ForBothAliases()
+        {
+            int[] counts = { 0, 1, 2, 3, 5, 21 };
+            string[] expected = { "REST", "ONE", "FEW", "FEW", "REST", "ONE" };
+
+            AssertPluralForms("ru", "{count:plural:ONE|FEW|REST}", counts, expected);
+            AssertPluralForms("ru", "{count:p:ONE|FEW|REST}", counts, expected);
+        }
+
+        [Test]
+        public void Plural_Japanese_AlwaysUsesTheFirstBranch_ForBothAliases()
+        {
+            int[] counts = { 0, 1, 2, 3, 5, 21 };
+            string[] expected = { "DEFAULT", "DEFAULT", "DEFAULT", "DEFAULT", "DEFAULT", "DEFAULT" };
+
+            AssertPluralForms("ja", "{count:plural:DEFAULT|UNREACHABLE}", counts, expected);
+            AssertPluralForms("ja", "{count:p:DEFAULT|UNREACHABLE}", counts, expected);
+        }
+
+        [Test]
+        public void Plural_EnglishThreeBranches_UsesZeroOneOther()
+        {
+            AssertPluralForms(
+                "en",
+                "{count:plural:ZERO|ONE|OTHER}",
+                new[] { 0, 1, 2 },
+                new[] { "ZERO", "ONE", "OTHER" });
+        }
+
+        [Test]
+        public void Plural_ExplicitEnglishRule_OverridesFrenchCulture()
+        {
+            SmartFormatter formatter = NewFormatter();
+            CultureInfo french = CultureInfo.GetCultureInfo("fr");
+
+            Assert.That(
+                formatter.Format(french, "{count:plural(en):ONE|OTHER}", new { count = 1 }),
+                Is.EqualTo("ONE"));
+            Assert.That(
+                formatter.Format(french, "{count:plural(en):ONE|OTHER}", new { count = 2 }),
+                Is.EqualTo("OTHER"));
+            Assert.That(
+                formatter.Format(french, "{count:plural:ONE|OTHER}", new { count = 2 }),
+                Is.EqualTo("OTHER"));
+        }
+
+        [Test]
+        public void Plural_FrenchDecimalCount_UsesOtherBranch()
+        {
+            string actual = NewFormatter().Format(
+                CultureInfo.GetCultureInfo("fr"),
+                "{count:plural:ONE|OTHER}",
+                new { count = 1.5m });
+
+            Assert.That(actual, Is.EqualTo("OTHER"));
+        }
+
+        [Test]
+        public void Plural_Russian_ElevenAndTwelveUseRestBranch()
+        {
+            AssertPluralForms(
+                "ru",
+                "{count:plural:ONE|FEW|REST}",
+                new[] { 11, 12 },
+                new[] { "REST", "REST" });
+        }
+
+        [Test]
+        public void Plural_SingleBranch_ThrowsFormattingException()
+        {
+            Assert.Throws<FormattingException>(() =>
+                NewFormatter().Format(CultureInfo.GetCultureInfo("en"), "{count:plural:ONLY}", new { count = 1 }));
+        }
+
+        [Test]
+        public void Plural_UnknownRuleKey_ThrowsFormattingException()
+        {
+            Assert.Throws<FormattingException>(() =>
+                NewFormatter().Format(CultureInfo.GetCultureInfo("en"), "{count:plural(xx):A|B}", new { count = 1 }));
+        }
+
+        [Test]
+        public void Plural_EscapedLiteralsInsideBranches_RenderWithoutSplittingBranches()
+        {
+            SmartFormatter formatter = NewFormatter();
+            CultureInfo english = CultureInfo.GetCultureInfo("en");
+
+            string escapedPipe = formatter.Format(
+                english,
+                "{count:plural:one\\u007Ctwo|other}",
+                new { count = 1 });
+            Assert.That(escapedPipe, Is.EqualTo("one|two"));
+            Assert.That(
+                formatter.Format(english, "{count:plural:one\\u007Ctwo|other}", new { count = 2 }),
+                Is.EqualTo("other"));
+
+            string escapedBraces = formatter.Format(
+                english,
+                "{count:plural:{{one}}|{{other}}}",
+                new { count = 1 });
+            Assert.That(escapedBraces, Is.EqualTo("{one}"));
+            Assert.That(
+                formatter.Format(english, "{count:plural:{{one}}|{{other}}}", new { count = 2 }),
+                Is.EqualTo("{other}"));
+        }
+
+        [Test]
+        public void Convert_UnresolvedI2Plural_FormatIfSmartReturnsOriginalWithoutFormatting()
+        {
+            const string input = "{[COUNT]} [i2p_One] apple [i2p_Other] apples";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(
+                FormatIfSmart(NewFormatter(), result, new { COUNT = 1, count = 1 }),
+                Is.EqualTo(input));
         }
     }
 }

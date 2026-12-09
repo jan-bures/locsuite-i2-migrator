@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
 using NUnit.Framework;
@@ -73,6 +74,38 @@ namespace LocSuite.I2Migrator.Editor.Tests
                     }
                 });
 
+            return plan;
+        }
+
+        private static MigrationPlan BuildPluralPlan()
+        {
+            const string original = "{[COUNT]} items\r\n[i2p_One]one item[I2P_ONE]again";
+
+            MigrationPlan plan = new MigrationPlan();
+            plan.Entries.Add(new PlannedEntryAction
+            {
+                TableName = "Dialogue",
+                EntryKey = "AppleCount",
+                LocaleCode = "en",
+                OriginalValue = original,
+                ConvertedValue = original,
+                IsSmart = false,
+                Action = EntryActionKind.SkipManualReview,
+                TermType = I2TermType.Text
+            });
+
+            plan.ManualReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.PluralRule,
+                ManualReviewSeverity.ActionRequired,
+                "Assets/Localization/I2Languages.asset",
+                string.Empty,
+                "Dialogue/AppleCount",
+                "en",
+                original,
+                "Confirm which argument supplies the count.",
+                "The plural tag is duplicated.\nResolve it before switching the component."));
+
+            MigrationPlanner.RecalculateSummary(plan);
             return plan;
         }
 
@@ -412,9 +445,47 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(markdown, Does.Contain("| Asset | Line | Symbol | Snippet | Suggestion |"));
             Assert.That(
                 markdown,
-                Does.Contain("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |"));
+                Does.Contain("| Category | Severity | Asset | Object | Term | Locale | Original | Suggested Action | Details |"));
             Assert.That(markdown, Does.Contain("Replace with a LocalizedString reference."));
             Assert.That(markdown, Does.Contain("Migrate this term by hand"));
+        }
+
+        [Test]
+        public void ExportJson_PreservesMultilinePluralOriginalValueVerbatim()
+        {
+            string json = ReportExporter.ExportJson(BuildPluralPlan());
+
+            AssertValidJson(json);
+            Assert.That(json, Does.Contain("\"entriesSkipManualReview\": 1"));
+            Assert.That(json, Does.Contain("\"action\": \"SkipManualReview\""));
+
+            const string encoded = "{[COUNT]} items\\r\\n[i2p_One]one item[I2P_ONE]again";
+            Assert.That(
+                Regex.Matches(json, Regex.Escape(encoded)).Count,
+                Is.EqualTo(3),
+                "The entry original, the entry converted value, and the review row must keep the full decoded value.");
+        }
+
+        [Test]
+        public void ExportMarkdown_RendersPluralSkipRowsAndFullOriginalCells()
+        {
+            string markdown = ReportExporter.ExportMarkdown(BuildPluralPlan());
+
+            Assert.That(markdown, Does.Contain("| Entries skipped (manual review) | 1 |"));
+            Assert.That(markdown, Does.Contain("| Skipped · plural review required |"));
+            Assert.That(
+                markdown,
+                Does.Contain("| Category | Severity | Asset | Object | Term | Locale | Original | Suggested Action | Details |"));
+
+            const string escapedOriginal = "{[COUNT]} items<br>[i2p_One]one item[I2P_ONE]again";
+            Assert.That(
+                markdown.Split(new[] { escapedOriginal }, StringSplitOptions.None).Length - 1,
+                Is.EqualTo(3),
+                "The entry original, the entry converted value, and the review row must keep the full escaped value.");
+            Assert.That(
+                markdown,
+                Does.Contain("The plural tag is duplicated.<br>Resolve it before switching the component."));
+            Assert.That(markdown.Contains("\r"), Is.False);
         }
 
         [Test]

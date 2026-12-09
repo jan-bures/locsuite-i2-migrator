@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
 using NUnit.Framework;
@@ -1002,6 +1003,138 @@ namespace LocSuite.I2Migrator.Editor.Tests
             }
 
             Assert.That(plan.Summary.ReviewActionRequiredCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void BuildPlan_PluralSkipKeepsDependentComponentAndMigratesSiblings()
+        {
+            I2SourceModel model = Model(
+                new List<I2LanguageEntry>
+                {
+                    Language("English", "en"),
+                    Language("French", "fr")
+                },
+                new List<I2TermEntry>
+                {
+                    Term("UI/AppleCount", I2TermType.Text, "{[COUNT]} [i2p_One] apple [i2p_Other] apples", "{[COUNT]} pommes"),
+                    Term("UI/Title", I2TermType.Text, "Title", "Titre")
+                });
+
+            List<PlannedComponentAction> components = new List<PlannedComponentAction>
+            {
+                Component("Root/Panel/Apple", "UI/AppleCount", TargetComponentKind.TmpText),
+                Component("Root/Panel/Title", "UI/Title", TargetComponentKind.TmpText)
+            };
+
+            MigrationOptions options = new MigrationOptions
+            {
+                PreserveExistingEntriesOnRerun = false,
+                ConvertParametersToSmartStrings = false,
+                RemoveI2ComponentsAfterMigration = true
+            };
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options, new FakeSnapshot(), components);
+
+            Assert.That(plan.Entries.Count, Is.EqualTo(4));
+
+            PlannedEntryAction englishCount = plan.Entries
+                .Single(entry => entry.EntryKey == "AppleCount" && entry.LocaleCode == "en");
+            Assert.That(englishCount.Action, Is.EqualTo(EntryActionKind.SkipManualReview));
+            Assert.That(englishCount.ConvertedValue, Is.EqualTo(englishCount.OriginalValue));
+            Assert.That(englishCount.IsSmart, Is.False);
+
+            PlannedEntryAction frenchCount = plan.Entries
+                .Single(entry => entry.EntryKey == "AppleCount" && entry.LocaleCode == "fr");
+            Assert.That(frenchCount.Action, Is.EqualTo(EntryActionKind.Add));
+            Assert.That(frenchCount.ConvertedValue, Is.EqualTo("{[COUNT]} pommes"));
+            Assert.That(frenchCount.IsSmart, Is.False);
+
+            Assert.That(plan.Summary.EntriesSkipManualReview, Is.EqualTo(1));
+            Assert.That(plan.Summary.EntriesAdd, Is.EqualTo(3));
+            Assert.That(plan.Summary.EntriesUpdate, Is.EqualTo(0));
+
+            PlannedComponentAction apple = plan.Components.Single(component => component.PrimaryTerm == "UI/AppleCount");
+            Assert.That(apple.Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(apple.Notes, Does.Contain("manual plural review"));
+
+            Assert.That(plan.ManualReviewItems.Exists(item =>
+                item.Category == ManualReviewCategory.PluralRule &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.ObjectPath == "Root/Panel/Apple" &&
+                item.TermKey == "UI/AppleCount" &&
+                item.OriginalValue == "UI/AppleCount"), Is.True);
+
+            PlannedComponentAction title = plan.Components.Single(component => component.PrimaryTerm == "UI/Title");
+            Assert.That(title.Action, Is.EqualTo(ComponentActionKind.Migrate));
+
+            Assert.That(plan.Entries.Exists(entry =>
+                entry.EntryKey == "AppleCount" &&
+                entry.LocaleCode == "en" &&
+                (entry.Action == EntryActionKind.Add || entry.Action == EntryActionKind.Update)), Is.False);
+        }
+
+        [Test]
+        public void BuildPlan_PluralSkipLeavesPreexistingSmartStringUntouchedWhenOverwriteIsEnabled()
+        {
+            I2SourceModel model = Model(
+                new List<I2LanguageEntry>
+                {
+                    Language("English", "en"),
+                    Language("French", "fr")
+                },
+                new List<I2TermEntry>
+                {
+                    Term("UI/AppleCount", I2TermType.Text, "{[COUNT]} [i2p_One] apple [i2p_Other] apples", "{[COUNT]} pommes"),
+                    Term("UI/Title", I2TermType.Text, "Title", "Titre")
+                });
+
+            FakeSnapshot snapshot = new FakeSnapshot();
+            snapshot.Locales.Add("en");
+            snapshot.Locales.Add("fr");
+            snapshot.Tables.Add("UI");
+            snapshot.Entries["UI|en|AppleCount"] = new SnapshotEntry("{[COUNT]} existing smart string", true);
+
+            List<PlannedComponentAction> components = new List<PlannedComponentAction>
+            {
+                Component("Root/Panel/Apple", "UI/AppleCount", TargetComponentKind.TmpText),
+                Component("Root/Panel/Title", "UI/Title", TargetComponentKind.TmpText)
+            };
+
+            MigrationOptions options = new MigrationOptions
+            {
+                PreserveExistingEntriesOnRerun = false,
+                RemoveI2ComponentsAfterMigration = true
+            };
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options, snapshot, components);
+
+            PlannedEntryAction englishCount = plan.Entries
+                .Single(entry => entry.EntryKey == "AppleCount" && entry.LocaleCode == "en");
+            Assert.That(englishCount.Action, Is.EqualTo(EntryActionKind.SkipManualReview));
+            Assert.That(englishCount.ConvertedValue, Is.EqualTo(englishCount.OriginalValue));
+            Assert.That(plan.Summary.EntriesUpdate, Is.EqualTo(0));
+            Assert.That(plan.Summary.EntriesSkipManualReview, Is.EqualTo(1));
+
+            PlannedComponentAction apple = plan.Components.Single(component => component.PrimaryTerm == "UI/AppleCount");
+            Assert.That(apple.Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+
+            PlannedComponentAction title = plan.Components.Single(component => component.PrimaryTerm == "UI/Title");
+            Assert.That(title.Action, Is.EqualTo(ComponentActionKind.Migrate));
+        }
+
+        [Test]
+        public void BuildPlan_WithoutPluralTag_ConversionSettingStillControlsPromotion()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/HUD/Score", I2TermType.Text, "Score: {[SCORE]}"));
+
+            MigrationOptions options = new MigrationOptions { ConvertParametersToSmartStrings = false };
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options);
+
+            Assert.That(plan.Entries[0].Action, Is.EqualTo(EntryActionKind.Add));
+            Assert.That(plan.Entries[0].ConvertedValue, Is.EqualTo("Score: {[SCORE]}"));
+            Assert.That(plan.Entries[0].IsSmart, Is.False);
+            Assert.That(plan.Summary.EntriesSkipManualReview, Is.EqualTo(0));
         }
 
         [Test]

@@ -537,9 +537,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         entry.IsSmart = false;
                         entry.Action = EntryActionKind.SkipUnsupportedType;
                     }
-                    else
+                    // A plural tag marks the entry SkipManualReview and keeps the destination
+                    // untouched, so only fully converted entries resolve a destination action.
+                    else if (!ApplyTextConversion(model, term, options, locale, entry, plan.ManualReviewItems))
                     {
-                        ApplyTextConversion(model, term, options, locale, entry, plan.ManualReviewItems);
                         entry.Action = DecideEntryAction(snapshot, options, entry);
                     }
 
@@ -598,7 +599,12 @@ namespace LocSuite.I2Migrator.Editor.Execution
             plan.Entries.Sort(CompareEntries);
         }
 
-        private static void ApplyTextConversion(
+        /// <summary>
+        /// Converts one text translation. Returns <c>true</c> when the translation contains an I2
+        /// plural tag: in that case the entry is marked <see cref="EntryActionKind.SkipManualReview"/>
+        /// and the caller must not resolve a destination action.
+        /// </summary>
+        private static bool ApplyTextConversion(
             I2SourceModel model,
             I2TermEntry term,
             MigrationOptions options,
@@ -606,11 +612,26 @@ namespace LocSuite.I2Migrator.Editor.Execution
             PlannedEntryAction entry,
             List<ManualReviewItem> reviews)
         {
+            ManualReviewItem pluralReview = I2ParameterConverter.TryCreatePluralReview(
+                entry.OriginalValue,
+                term.Term,
+                locale.ResolvedLocaleCode,
+                model.SourcePath);
+
+            if (pluralReview != null)
+            {
+                entry.ConvertedValue = entry.OriginalValue ?? string.Empty;
+                entry.IsSmart = false;
+                entry.Action = EntryActionKind.SkipManualReview;
+                reviews.Add(pluralReview);
+                return true;
+            }
+
             if (!options.ConvertParametersToSmartStrings)
             {
                 entry.ConvertedValue = entry.OriginalValue;
                 entry.IsSmart = false;
-                return;
+                return false;
             }
 
             ParameterConversionResult conversion = I2ParameterConverter.Convert(
@@ -627,6 +648,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             {
                 reviews.AddRange(conversion.ReviewItems);
             }
+
+            return false;
         }
 
         private static EntryActionKind DecideEntryAction(
@@ -777,6 +800,29 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     continue;
                 }
 
+                if (component.TargetLocalizerType == LocalizerComponentKind.LocalizeStringEvent &&
+                    HasPlannedPluralSkipEntry(plan, tableName, entryKey))
+                {
+                    component.Action = ComponentActionKind.SkipManualReview;
+                    component.Notes = AppendNote(
+                        component.Notes,
+                        "The I2 component stays intact because one or more active-locale entries for '" +
+                        tableName + "/" + entryKey + "' require manual plural review.");
+                    plan.ManualReviewItems.Add(new ManualReviewItem(
+                        ManualReviewCategory.PluralRule,
+                        ManualReviewSeverity.ActionRequired,
+                        component.AssetPath,
+                        component.HierarchyPath,
+                        component.PrimaryTerm,
+                        string.Empty,
+                        tableName + "/" + entryKey,
+                        "Resolve the plural translation for this term in every active locale, then rebuild the plan and migrate the component.",
+                        "The Unity localizer would point at an entry that is still held for plural review, " +
+                        "so the I2 component is kept until the plural text is resolved."));
+                    plan.Components.Add(component);
+                    continue;
+                }
+
                 if (!IsDestinationResolved(snapshot, plan, component, tableName, entryKey))
                 {
                     component.Action = ComponentActionKind.SkipManualReview;
@@ -876,7 +922,28 @@ namespace LocSuite.I2Migrator.Editor.Execution
             for (int i = 0; i < plan.Entries.Count; i++)
             {
                 PlannedEntryAction entry = plan.Entries[i];
-                if (entry.Action == EntryActionKind.SkipUnsupportedType)
+                if (entry.Action == EntryActionKind.SkipUnsupportedType ||
+                    entry.Action == EntryActionKind.SkipManualReview)
+                {
+                    continue;
+                }
+
+                if (string.Equals(entry.TableName, tableName, StringComparison.Ordinal) &&
+                    string.Equals(entry.EntryKey, entryKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasPlannedPluralSkipEntry(MigrationPlan plan, string tableName, string entryKey)
+        {
+            for (int i = 0; i < plan.Entries.Count; i++)
+            {
+                PlannedEntryAction entry = plan.Entries[i];
+                if (entry.Action != EntryActionKind.SkipManualReview)
                 {
                     continue;
                 }
@@ -1184,6 +1251,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         break;
                     case EntryActionKind.SkipUnsupportedType:
                         summary.EntriesSkipUnsupportedType++;
+                        break;
+                    case EntryActionKind.SkipManualReview:
+                        summary.EntriesSkipManualReview++;
                         break;
                 }
             }

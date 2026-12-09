@@ -158,6 +158,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             AppendSummaryRow(builder, "Entries skipped (existing)", summary.EntriesSkipExisting);
             AppendSummaryRow(builder, "Entries unchanged", summary.EntriesUnchanged);
             AppendSummaryRow(builder, "Entries skipped (unsupported type)", summary.EntriesSkipUnsupportedType);
+            AppendSummaryRow(builder, "Entries skipped (manual review)", summary.EntriesSkipManualReview);
             AppendSummaryRow(builder, "Components to migrate", summary.ComponentsMigrate);
             AppendSummaryRow(builder, "Components already migrated", summary.ComponentsAlreadyMigrated);
             AppendSummaryRow(builder, "Components skipped (manual review)", summary.ComponentsSkipManualReview);
@@ -242,7 +243,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         .Append(EscapeCell(entry.TableName)).Append(" | ")
                         .Append(EscapeCell(entry.EntryKey)).Append(" | ")
                         .Append(EscapeCell(entry.LocaleCode)).Append(" | ")
-                        .Append(entry.Action.ToString()).Append(" | ")
+                        .Append(DescribeEntryAction(entry.Action)).Append(" | ")
                         .Append(entry.IsSmart ? "yes" : "no").Append(" | ")
                         .Append(EscapeCell(entry.OriginalValue)).Append(" | ")
                         .Append(EscapeCell(entry.ConvertedValue)).Append(" |\n");
@@ -307,8 +308,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
             else
             {
-                builder.Append("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |\n");
-                builder.Append("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
+                builder.Append("| Category | Severity | Asset | Object | Term | Locale | Original | Suggested Action | Details |\n");
+                builder.Append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
                 for (int i = 0; i < plan.ManualReviewItems.Count; i++)
                 {
                     ManualReviewItem item = plan.ManualReviewItems[i];
@@ -319,6 +320,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         .Append(EscapeCell(item.ObjectPath)).Append(" | ")
                         .Append(EscapeCell(item.TermKey)).Append(" | ")
                         .Append(EscapeCell(item.LocaleCode)).Append(" | ")
+                        .Append(EscapeCell(item.OriginalValue)).Append(" | ")
                         .Append(EscapeCell(item.SuggestedAction)).Append(" | ")
                         .Append(EscapeCell(item.Details)).Append(" |\n");
                 }
@@ -574,6 +576,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             writer.WriteNumber(summary.EntriesUnchanged);
             writer.Property("entriesSkipUnsupportedType");
             writer.WriteNumber(summary.EntriesSkipUnsupportedType);
+            writer.Property("entriesSkipManualReview");
+            writer.WriteNumber(summary.EntriesSkipManualReview);
             writer.Property("componentsMigrate");
             writer.WriteNumber(summary.ComponentsMigrate);
             writer.Property("componentsAlreadyMigrated");
@@ -767,6 +771,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             writer.EndArray();
+        }
+
+        private static string DescribeEntryAction(EntryActionKind action)
+        {
+            return action == EntryActionKind.SkipManualReview
+                ? "Skipped · plural review required"
+                : action.ToString();
         }
 
         private static void AppendSummaryRow(StringBuilder builder, string label, int value)

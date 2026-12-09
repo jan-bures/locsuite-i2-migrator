@@ -32,7 +32,13 @@ namespace LocSuite.I2Migrator.Editor.Model
         Update = 1,
         SkipExisting = 2,
         Unchanged = 3,
-        SkipUnsupportedType = 4
+        SkipUnsupportedType = 4,
+
+        /// <summary>
+        /// The source text contains an I2 plural construct that Phase 1 does not convert.
+        /// The destination entry is left exactly as it is until a person resolves the plural rule.
+        /// </summary>
+        SkipManualReview = 5
     }
 
     /// <summary>
@@ -282,6 +288,9 @@ namespace LocSuite.I2Migrator.Editor.Model
         public int EntriesUnchanged { get; set; }
 
         public int EntriesSkipUnsupportedType { get; set; }
+
+        /// <summary>Entries held back because they need manual plural review.</summary>
+        public int EntriesSkipManualReview { get; set; }
 
         public int ComponentsMigrate { get; set; }
 
