@@ -53,7 +53,6 @@ param(
     [string[]]$ExplicitScripts = @(),
     [switch]$FailOnReview,
     [string]$LogPath = "",
-    [switch]$KeepOpen,
     [bool]$NoGraphics = $true
 )
 
@@ -105,21 +104,33 @@ if ($LogPath -eq "") {
     $LogPath = Join-Path $repoRoot $LogPath
 }
 
-# Build the CLI argument tail. Every value is quoted so paths with spaces
-# survive Start-Process argument splitting.
+# Exact Win32 CommandLineToArgvW quoting: double backslashes before embedded
+# quotes and double trailing backslashes before the closing quote.
+function Format-Win32Arg {
+    param([AllowEmptyString()][string]$Value)
+
+    if ($null -eq $Value) {
+        return '""'
+    }
+
+    $escaped = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\*)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
 $cliArgs = New-Object System.Collections.Generic.List[string]
 foreach ($source in $Sources) {
-    $cliArgs.Add("--source `"$source`"")
+    $cliArgs.Add("--source " + (Format-Win32Arg $source))
 }
-$cliArgs.Add("--mode `"$Mode`"")
-if ($OutputDir -ne "") { $cliArgs.Add("--output-dir `"$OutputDir`"") }
-if ($ReportDir -ne "") { $cliArgs.Add("--report-dir `"$ReportDir`"") }
-if ($Split -ne "") { $cliArgs.Add("--split `"$Split`"") }
-if ($DefaultTable -ne "") { $cliArgs.Add("--default-table `"$DefaultTable`"") }
-if ($CustomRegex -ne "") { $cliArgs.Add("--custom-regex `"$CustomRegex`"") }
+$cliArgs.Add("--mode " + (Format-Win32Arg $Mode))
+if ($OutputDir -ne "") { $cliArgs.Add("--output-dir " + (Format-Win32Arg $OutputDir)) }
+if ($ReportDir -ne "") { $cliArgs.Add("--report-dir " + (Format-Win32Arg $ReportDir)) }
+if ($Split -ne "") { $cliArgs.Add("--split " + (Format-Win32Arg $Split)) }
+if ($DefaultTable -ne "") { $cliArgs.Add("--default-table " + (Format-Win32Arg $DefaultTable)) }
+if ($CustomRegex -ne "") { $cliArgs.Add("--custom-regex " + (Format-Win32Arg $CustomRegex)) }
 foreach ($map in @($LocaleMaps)) {
     if ($null -ne $map -and $map.Trim() -ne "") {
-        $cliArgs.Add("--locale-map `"$($map.Trim())`"")
+        $cliArgs.Add("--locale-map " + (Format-Win32Arg $map.Trim()))
     }
 }
 if ($RemoveI2Components) { $cliArgs.Add("--remove-i2-components") }
@@ -130,27 +141,27 @@ if ($NoScanScenes) { $cliArgs.Add("--no-scan-scenes") }
 if ($NoScanScripts) { $cliArgs.Add("--no-scan-scripts") }
 foreach ($root in @($AssetRoots)) {
     if ($null -ne $root -and $root.Trim() -ne "") {
-        $cliArgs.Add("--asset-root `"$($root.Trim())`"")
+        $cliArgs.Add("--asset-root " + (Format-Win32Arg $root.Trim()))
     }
 }
 foreach ($asset in @($ExplicitAssets)) {
     if ($null -ne $asset -and $asset.Trim() -ne "") {
-        $cliArgs.Add("--explicit-asset `"$($asset.Trim())`"")
+        $cliArgs.Add("--explicit-asset " + (Format-Win32Arg $asset.Trim()))
     }
 }
 foreach ($script in @($ExplicitScripts)) {
     if ($null -ne $script -and $script.Trim() -ne "") {
-        $cliArgs.Add("--explicit-script `"$($script.Trim())`"")
+        $cliArgs.Add("--explicit-script " + (Format-Win32Arg $script.Trim()))
     }
 }
 if ($FailOnReview) { $cliArgs.Add("--fail-on-review") }
 
 $unityArgs = "-batchmode"
 if ($NoGraphics) { $unityArgs += " -nographics" }
-if (-not $KeepOpen) { $unityArgs += " -quit" }
-$unityArgs += " -projectPath `"$projectFull`""
+$unityArgs += " -quit"
+$unityArgs += " -projectPath " + (Format-Win32Arg $projectFull)
 $unityArgs += " -executeMethod LocSuite.I2Migrator.Editor.Batch.I2MigratorCli.RunFromCommandLine"
-$unityArgs += " -logFile `"$LogPath`""
+$unityArgs += " -logFile " + (Format-Win32Arg $LogPath)
 $unityArgs += " " + ($cliArgs -join " ")
 
 Write-Host "=== I2 migration: $Mode ===" -ForegroundColor Cyan
@@ -158,14 +169,6 @@ Write-Host "    Unity:   $UnityExe"
 Write-Host "    Project: $projectFull"
 Write-Host "    Sources: $($Sources -join ', ')"
 Write-Host "    Log:     $LogPath"
-
-if ($KeepOpen) {
-    # Without -quit the Editor stays open after the method runs, so there is no
-    # exit code to wait for. Launch and return immediately.
-    [void](Start-Process -FilePath $UnityExe -ArgumentList $unityArgs)
-    Write-Host "    Unity launched without -quit (-KeepOpen); the Editor stays open after the run." -ForegroundColor Yellow
-    exit 0
-}
 
 # NOTE: do not use Start-Process -Wait here. In Windows PowerShell 5.1 -Wait
 # also waits for descendant processes, and Unity leaves its Roslyn

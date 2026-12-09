@@ -123,22 +123,27 @@ Boolean flags:
 
 ### PowerShell wrapper
 
-The repo ships [`scripts/run-i2-migration.ps1`](../scripts/run-i2-migration.ps1), which builds the Unity command line, captures the log, prints the CLI output tail, and returns Unity's exit code unchanged:
+The repo ships [`scripts/run-i2-migration.ps1`](../scripts/run-i2-migration.ps1), which builds the Unity command line with Win32-safe argument quoting, captures the log, prints `[LocSuite.I2Migrator]` output lines, and returns Unity's exit code unchanged:
 
 ```powershell
-# Dry run against the bundled TestProject
+# Dry run against the bundled synthetic fixture inside TestProject
 powershell -ExecutionPolicy Bypass -File scripts/run-i2-migration.ps1 `
-    -Sources "Assets/I2/Terms.csv"
+    -Sources "Packages/dev.janbures.locsuite.i2-migrator/Tests/Editor/Fixtures/synthetic_i2_languages.asset" `
+    -NoScanScenes -NoScanScripts `
+    -ReportDir "$env:TEMP\locsuite-dry-run"
 
-# Execute the migration and write reports
+# Execute a migration against your own Unity project and write reports first
 powershell -ExecutionPolicy Bypass -File scripts/run-i2-migration.ps1 `
-    -Sources "Assets/I2/Terms.csv", "Assets/I2/MoreTerms.csv" `
+    -ProjectPath "D:\Projects\MyGame" `
+    -Sources "Assets/I2/Terms.csv,Assets/I2/MoreTerms.csv" `
     -Mode execute `
     -ReportDir "Reports/Migration" `
     -FailOnReview
 ```
 
-Useful wrapper parameters: `-UnityVersion` / `-UnityExe` (default `6000.3.11f1`), `-ProjectPath` (default `TestProject`), `-OutputDir`, `-Split`, `-DefaultTable`, `-CustomRegex`, `-LocaleMaps`, `-RemoveI2Components`, `-NoSmartStrings`, `-OverwriteExisting`, `-IncludeDisabledLanguages`, `-NoScanScenes`, `-NoScanScripts`, `-AssetRoots`, `-ExplicitAssets`, `-ExplicitScripts`, `-FailOnReview`, `-LogPath`, and `-KeepOpen`.
+> Pass multiple `-Sources` to `powershell -File` as a single comma-delimited string (`"first.csv,second.csv"`), because Windows PowerShell 5.1 does not bind array literals across `-File`. Notice that `--mode execute` combined with `--fail-on-review` writes the pre-run dry-run summary and reports first, and aborts before mutating project assets (exit code `2`) if any `ActionRequired` review items exist.
+
+Useful wrapper parameters: `-UnityVersion` / `-UnityExe` (default `6000.3.11f1`), `-ProjectPath` (default `TestProject`), `-OutputDir`, `-Split`, `-DefaultTable`, `-CustomRegex`, `-LocaleMaps`, `-RemoveI2Components`, `-NoSmartStrings`, `-OverwriteExisting`, `-IncludeDisabledLanguages`, `-NoScanScenes`, `-NoScanScripts`, `-AssetRoots`, `-ExplicitAssets`, `-ExplicitScripts`, `-FailOnReview`, and `-LogPath`.
 
 The wrapper covers migration runs only. To run the package's NUnit EditMode tests in batchmode you need `-runTests -testPlatform EditMode` plus the package listed under `"testables"` in the test project's `Packages/manifest.json` — see `TestProject/Packages/manifest.json` for an example.
 

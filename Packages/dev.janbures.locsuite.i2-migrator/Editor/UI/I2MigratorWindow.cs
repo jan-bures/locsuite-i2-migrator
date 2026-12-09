@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
@@ -85,6 +86,7 @@ namespace LocSuite.I2Migrator.Editor.UI
         private MigrationResult _activeResult;
         private MigrationPlan _activePlan;
         private List<string> _lastPreviewSources = new List<string>();
+        private List<SourceFingerprint> _lastPreviewSourceFingerprints = new List<SourceFingerprint>();
         private int _activeStepIndex;
 
         /// <summary>Zero-based active workflow step: Source, Preview, Migrate, or Report.</summary>
@@ -205,6 +207,11 @@ namespace LocSuite.I2Migrator.Editor.UI
             RefreshWorkflowState();
         }
 
+        private void OnFocus()
+        {
+            RefreshWorkflowState();
+        }
+
         /// <summary>
         /// Builds the current options from the controls. The returned object is independent, so a
         /// later edit never mutates an options instance already handed to the migration engine.
@@ -255,13 +262,17 @@ namespace LocSuite.I2Migrator.Editor.UI
             return true;
         }
 
-        /// <summary>True only when a successful preview still matches the exact sources and plan-affecting options.</summary>
+        /// <summary>
+        /// True only when a successful preview still matches the exact sources, on-disk source
+        /// file contents, and plan-affecting options.
+        /// </summary>
         public bool IsPreviewCurrent()
         {
             if (_lastDryRunResult == null ||
                 !_lastDryRunResult.Succeeded ||
                 _lastDryRunResult.Plan == null ||
-                _lastPreviewSources.Count != _sourcePaths.Count)
+                _lastPreviewSources.Count != _sourcePaths.Count ||
+                _lastPreviewSourceFingerprints.Count != _sourcePaths.Count)
             {
                 return false;
             }
@@ -274,10 +285,16 @@ namespace LocSuite.I2Migrator.Editor.UI
                 }
             }
 
+            List<SourceFingerprint> currentFingerprints = CaptureSourceFingerprints(_sourcePaths);
+            if (!FingerprintsMatch(_lastPreviewSourceFingerprints, currentFingerprints))
+            {
+                return false;
+            }
+
             return MigrationPlanner.AreOptionsEquivalent(_lastDryRunResult.Plan.OptionsSnapshot, BuildCurrentOptions());
         }
 
-        /// <summary>Runs the strictly read-only dry-run preview and stores its exact source order.</summary>
+        /// <summary>Runs the strictly read-only dry-run preview and stores its exact source order and content hashes.</summary>
         public void RunDryRunPreview()
         {
             MigrationResult result;
@@ -313,6 +330,9 @@ namespace LocSuite.I2Migrator.Editor.UI
             _lastPreviewSources = result.Succeeded
                 ? new List<string>(_sourcePaths)
                 : new List<string>();
+            _lastPreviewSourceFingerprints = result.Succeeded
+                ? CaptureSourceFingerprints(_sourcePaths)
+                : new List<SourceFingerprint>();
 
             UpdatePreviewPanel(result);
             UpdateReportPanel(result);
@@ -1400,6 +1420,98 @@ namespace LocSuite.I2Migrator.Editor.UI
         private static string DisplayPath(string path)
         {
             return string.IsNullOrEmpty(path) ? "(not written)" : path;
+        }
+
+        private static List<SourceFingerprint> CaptureSourceFingerprints(IReadOnlyList<string> sourcePaths)
+        {
+            List<SourceFingerprint> list = new List<SourceFingerprint>();
+            if (sourcePaths == null)
+            {
+                return list;
+            }
+
+            for (int i = 0; i < sourcePaths.Count; i++)
+            {
+                list.Add(CaptureSourceFingerprint(sourcePaths[i]));
+            }
+
+            return list;
+        }
+
+        private static SourceFingerprint CaptureSourceFingerprint(string sourcePath)
+        {
+            SourceFingerprint fingerprint = new SourceFingerprint
+            {
+                NormalizedPath = sourcePath ?? string.Empty
+            };
+
+            if (string.IsNullOrEmpty(sourcePath))
+            {
+                return fingerprint;
+            }
+
+            try
+            {
+                string fullPath = Path.IsPathRooted(sourcePath)
+                    ? Path.GetFullPath(sourcePath)
+                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), sourcePath.Replace('/', Path.DirectorySeparatorChar)));
+                if (!File.Exists(fullPath))
+                {
+                    return fingerprint;
+                }
+
+                FileInfo info = new FileInfo(fullPath);
+                byte[] bytes = File.ReadAllBytes(fullPath);
+                byte[] hash;
+                using (SHA256 sha = SHA256.Create())
+                {
+                    hash = sha.ComputeHash(bytes);
+                }
+
+                fingerprint.Exists = true;
+                fingerprint.Length = info.Length;
+                fingerprint.LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks;
+                fingerprint.Sha256Hex = BitConverter.ToString(hash);
+            }
+            catch (Exception)
+            {
+                fingerprint.Sha256Hex = "<unreadable>";
+            }
+
+            return fingerprint;
+        }
+
+        private static bool FingerprintsMatch(IReadOnlyList<SourceFingerprint> left, IReadOnlyList<SourceFingerprint> right)
+        {
+            if (left == null || right == null || left.Count != right.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < left.Count; i++)
+            {
+                SourceFingerprint a = left[i];
+                SourceFingerprint b = right[i];
+                if (a.Exists != b.Exists ||
+                    a.Length != b.Length ||
+                    a.LastWriteUtcTicks != b.LastWriteUtcTicks ||
+                    !string.Equals(a.NormalizedPath, b.NormalizedPath, StringComparison.Ordinal) ||
+                    !string.Equals(a.Sha256Hex, b.Sha256Hex, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private sealed class SourceFingerprint
+        {
+            public string NormalizedPath = string.Empty;
+            public bool Exists;
+            public long Length;
+            public long LastWriteUtcTicks;
+            public string Sha256Hex = string.Empty;
         }
 
         private sealed class LocaleOverrideEntry

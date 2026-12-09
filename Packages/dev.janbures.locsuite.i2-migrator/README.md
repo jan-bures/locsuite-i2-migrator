@@ -26,7 +26,7 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 
 ## Install
 
-Add via UPM (`package.json` or **Window > Package Manager > + > Add package from git URL**):
+Add via UPM (`Packages/manifest.json` or **Window > Package Manager > + > Add package from git URL**):
 
 ```json
 "dev.janbures.locsuite.i2-migrator": "https://github.com/jan-bures/locsuite-i2-migrator.git?path=/Packages/dev.janbures.locsuite.i2-migrator"
@@ -75,7 +75,7 @@ The CLI always dry-runs first; `--mode execute` applies the reviewed plan. Key f
 
 Exit codes: **0** success, **1** failure, **2** success with action-required review items (with `--fail-on-review`).
 
-A PowerShell wrapper is included at [`scripts/run-i2-migration.ps1`](../../../scripts/run-i2-migration.ps1) in the repository.
+A PowerShell wrapper is included at [`scripts/run-i2-migration.ps1`](../../scripts/run-i2-migration.ps1) in the repository.
 
 ## Footprint
 

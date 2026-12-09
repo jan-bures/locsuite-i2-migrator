@@ -81,24 +81,33 @@ namespace LocSuite.I2Migrator.Editor.Batch
                 return 1;
             }
 
+            log(LogPrefix + " DryRun: " + Summarize(dryRun.Plan) +
+                " reportDir=" + (parsed.Options.ReportOutputDirectory ?? string.Empty));
+            LogReviewItems(dryRun.Plan.ManualReviewItems, log);
+
+            if (!string.IsNullOrEmpty(parsed.Options.ReportOutputDirectory))
+            {
+                try
+                {
+                    ReportExporter.WriteReports(parsed.Options.ReportOutputDirectory, dryRun.Plan, dryRun);
+                }
+                catch (Exception ex)
+                {
+                    logError(LogPrefix + " Failed to write migration reports: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            bool hasActionRequired = HasActionRequiredReview(dryRun);
             if (!parsed.Execute)
             {
-                if (!string.IsNullOrEmpty(parsed.Options.ReportOutputDirectory))
-                {
-                    try
-                    {
-                        ReportExporter.WriteReports(parsed.Options.ReportOutputDirectory, dryRun.Plan, dryRun);
-                    }
-                    catch (Exception ex)
-                    {
-                        logError(LogPrefix + " Failed to write migration reports: " + ex.Message);
-                        return 1;
-                    }
-                }
+                return parsed.FailOnReview && hasActionRequired ? 2 : 0;
+            }
 
-                log(LogPrefix + " DryRun: " + Summarize(dryRun.Plan) +
-                    " reportDir=" + (parsed.Options.ReportOutputDirectory ?? string.Empty));
-                return parsed.FailOnReview && HasActionRequiredReview(dryRun) ? 2 : 0;
+            if (parsed.FailOnReview && hasActionRequired)
+            {
+                log(LogPrefix + " Execute aborted before writing assets because --fail-on-review found action-required manual review items.");
+                return 2;
             }
 
             MigrationResult result = MigrationEngine.Execute(
@@ -138,6 +147,36 @@ namespace LocSuite.I2Migrator.Editor.Batch
             for (int i = 0; i < result.Errors.Count; i++)
             {
                 logError(LogPrefix + " " + (result.Errors[i] ?? string.Empty));
+            }
+        }
+
+        private static void LogReviewItems(IReadOnlyList<ManualReviewItem> items, Action<string> log)
+        {
+            if (items == null || log == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                ManualReviewItem item = items[i];
+                if (item == null)
+                {
+                    continue;
+                }
+
+                string line = LogPrefix + " Review [" + item.Severity + "] " + item.Category;
+                if (!string.IsNullOrEmpty(item.TermKey))
+                {
+                    line += " term=" + item.TermKey;
+                }
+
+                if (!string.IsNullOrEmpty(item.SuggestedAction))
+                {
+                    line += ": " + item.SuggestedAction;
+                }
+
+                log(line);
             }
         }
 

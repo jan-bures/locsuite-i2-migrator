@@ -22,6 +22,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
         private string _reportDirectory;
         private string _csvSourcePath;
         private string _tsvSourcePath;
+        private readonly System.Collections.Generic.List<string> _extraTempDirectories =
+            new System.Collections.Generic.List<string>();
         private I2MigratorWindow _window;
         private UnityEngine.Localization.Settings.LocalizationSettings _previousSettings;
         private SceneSetup[] _previousSceneSetup;
@@ -170,6 +172,17 @@ namespace LocSuite.I2Migrator.Editor.Tests
             {
                 Directory.Delete(_reportDirectory, true);
             }
+
+            for (int i = 0; i < _extraTempDirectories.Count; i++)
+            {
+                string extra = _extraTempDirectories[i];
+                if (!string.IsNullOrEmpty(extra) && Directory.Exists(extra))
+                {
+                    Directory.Delete(extra, true);
+                }
+            }
+
+            _extraTempDirectories.Clear();
 
             DeleteStaleTempReportFolders();
             RestoreProjectSettingsFile("ProjectSettings/SceneTemplateSettings.json", _sceneTemplateSettingsExisted, _sceneTemplateSettingsBytes);
@@ -332,6 +345,49 @@ namespace LocSuite.I2Migrator.Editor.Tests
             StringAssert.Contains("\"succeeded\": true", json);
             StringAssert.Contains("# I2 Localization migration report", markdown);
             StringAssert.Contains("Dry run: yes", markdown);
+        }
+
+        [Test]
+        public void EditingSourceFileInPlace_InvalidatesPreviewAndBlocksApply()
+        {
+            string tempSourceDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteUiEditable_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempSourceDirectory);
+            _extraTempDirectories.Add(tempSourceDirectory);
+            string editableCsvPath = Path.Combine(tempSourceDirectory, "editable.csv").Replace('\\', '/');
+            File.WriteAllText(
+                editableCsvPath,
+                "Key,English [en],Japanese [ja]\n" +
+                "UI/Menu/Title,Title,タイトル\n");
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(editableCsvPath), Is.True);
+            window.RunDryRunPreview();
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+
+            // Overwrite at the exact same path and same byte length so hash detection is exercised too.
+            File.WriteAllText(
+                editableCsvPath,
+                "Key,English [en],Japanese [ja]\n" +
+                "UI/Menu/Title,TitlX,タイトル\n");
+
+            Assert.That(window.IsPreviewCurrent(), Is.False,
+                "Editing a selected source file in place must immediately invalidate the cached preview.");
+
+            // Direct ApplyReviewedPlan must also refuse to write stale values even before OnFocus runs.
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null);
+            Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+
+            // Re-running preview reads the new file contents cleanly.
+            window.RunDryRunPreview();
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+            Assert.That(
+                window.LastDryRunResult.Plan.Entries.Exists(entry => entry.ConvertedValue == "TitlX"),
+                Is.True);
         }
 
         private I2MigratorWindow OpenWindow()

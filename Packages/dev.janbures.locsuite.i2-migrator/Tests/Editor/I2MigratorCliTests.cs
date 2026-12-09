@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using LocSuite.I2Migrator.Editor.Batch;
+using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
+using LocSuite.I2Migrator.Editor.UI;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Localization;
@@ -10,6 +12,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Localization.Tables;
 using UnityEngine.SceneManagement;
+using UnityEngine.UIElements;
 
 namespace LocSuite.I2Migrator.Editor.Tests
 {
@@ -30,6 +33,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
         private string _sourcePath;
         private string _reviewSourcePath;
         private string _reportDirectory;
+        private I2MigratorWindow _parityWindow;
+        private readonly List<string> _extraTempDirectories = new List<string>();
         private UnityEngine.Localization.Settings.LocalizationSettings _previousSettings;
         private bool _hadAddressableAssetsData;
         private bool _hadAddressableConfigObject;
@@ -74,6 +79,20 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [TearDown]
         public void TearDown()
         {
+            if (_parityWindow != null)
+            {
+                try
+                {
+                    UnityEngine.Object.DestroyImmediate(_parityWindow);
+                }
+                catch (Exception)
+                {
+                    // Best-effort cleanup of test window instance.
+                }
+
+                _parityWindow = null;
+            }
+
             try
             {
                 if (_previousSceneSetup != null && _previousSceneSetup.Length > 0)
@@ -136,6 +155,17 @@ namespace LocSuite.I2Migrator.Editor.Tests
             {
                 Directory.Delete(_reportDirectory, true);
             }
+
+            for (int i = 0; i < _extraTempDirectories.Count; i++)
+            {
+                string extra = _extraTempDirectories[i];
+                if (!string.IsNullOrEmpty(extra) && Directory.Exists(extra))
+                {
+                    Directory.Delete(extra, true);
+                }
+            }
+
+            _extraTempDirectories.Clear();
 
             if (!string.IsNullOrEmpty(_sourcePath) && File.Exists(_sourcePath))
             {
@@ -290,6 +320,11 @@ namespace LocSuite.I2Migrator.Editor.Tests
             AssertInvalid(new[] { "--source", "a.csv", "--locale-map", "noequals" }, "Invalid --locale-map");
             AssertInvalid(new[] { "--source", "a.csv", "--locale-map", "=value" }, "Invalid --locale-map");
             AssertInvalid(new[] { "--source", "a.csv", "--locale-map", "key=" }, "Invalid --locale-map");
+            AssertInvalid(new[] { "--source", "a.csv", "--locale-map", "   =en" }, "Invalid --locale-map");
+            AssertInvalid(new[] { "--source", "a.csv", "--explicit-asset", "" }, "Missing or empty value");
+            AssertInvalid(new[] { "--source", "a.csv", "--explicit-script", "   " }, "Missing or empty value");
+            AssertInvalid(new[] { "--source", "" }, "Missing or empty value");
+            AssertInvalid(new[] { "--source", "a.csv", "--asset-root", "" }, "Missing or empty value");
             AssertInvalid(new[] { "--source", "a.csv", "stray-token" }, "Unexpected argument");
         }
 
@@ -391,6 +426,186 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(withFlag, Is.EqualTo(2), string.Join("\n", errors));
             Assert.That(errors, Is.Empty);
+        }
+
+        [Test]
+        public void Run_Execute_LogsDryRunPreviewAndReviewBeforeExecute()
+        {
+            List<string> logs = new List<string>();
+            List<string> errors = new List<string>();
+            string generatedPath = _tempRoot + "/Generated";
+
+            int exitCode = I2MigratorCli.Run(BuildArgs(
+                "--source", _reviewSourcePath,
+                "--mode", "execute",
+                "--output-dir", generatedPath,
+                "--report-dir", _reportDirectory), logs.Add, errors.Add);
+
+            Assert.That(exitCode, Is.EqualTo(0), string.Join("\n", errors));
+            Assert.That(errors, Is.Empty);
+
+            int dryRunIndex = FindLogIndex(logs, "[LocSuite.I2Migrator] DryRun:");
+            int reviewIndex = FindLogIndex(logs, "[LocSuite.I2Migrator] Review [ActionRequired]");
+            int executeIndex = FindLogIndex(logs, "[LocSuite.I2Migrator] Execute:");
+            Assert.That(dryRunIndex, Is.GreaterThanOrEqualTo(0));
+            Assert.That(reviewIndex, Is.GreaterThan(dryRunIndex));
+            Assert.That(executeIndex, Is.GreaterThan(reviewIndex));
+        }
+
+        [Test]
+        public void Run_ExecuteWithFailOnReview_AbortsBeforeWritingAssetsAndWritesDryRunReports()
+        {
+            List<string> logs = new List<string>();
+            List<string> errors = new List<string>();
+            string generatedPath = _tempRoot + "/Generated";
+
+            int exitCode = I2MigratorCli.Run(BuildArgs(
+                "--source", _reviewSourcePath,
+                "--mode", "execute",
+                "--output-dir", generatedPath,
+                "--report-dir", _reportDirectory,
+                "--fail-on-review"), logs.Add, errors.Add);
+
+            Assert.That(exitCode, Is.EqualTo(2));
+            Assert.That(errors, Is.Empty);
+            Assert.That(AssetDatabase.IsValidFolder(generatedPath), Is.False,
+                "--mode execute --fail-on-review must abort before writing Localization assets.");
+            Assert.That(File.Exists(Path.Combine(_reportDirectory, ReportExporter.JsonReportFileName)), Is.True);
+            Assert.That(File.Exists(Path.Combine(_reportDirectory, ReportExporter.MarkdownReportFileName)), Is.True);
+            Assert.That(FindLogIndex(logs, "[LocSuite.I2Migrator] DryRun:"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(FindLogIndex(logs, "[LocSuite.I2Migrator] Execute:"), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void CliAndWindow_ProduceIdenticalReports_ForSameFixtureAndOptions()
+        {
+            string fixturePath = ResolvePackageFixturePath("synthetic_i2_languages.asset");
+            Assert.That(File.Exists(fixturePath), Is.True, "Missing clean-room fixture: " + fixturePath);
+
+            string outputDirectory = _tempRoot + "/ParityGenerated";
+            string jsonPath = Path.Combine(_reportDirectory, ReportExporter.JsonReportFileName);
+            string markdownPath = Path.Combine(_reportDirectory, ReportExporter.MarkdownReportFileName);
+
+            List<string> logs = new List<string>();
+            List<string> errors = new List<string>();
+            int cliExit = I2MigratorCli.Run(new[]
+            {
+                "Unity.exe",
+                "-batchmode",
+                "-nographics",
+                "-quit",
+                "-projectPath", Directory.GetCurrentDirectory(),
+                "-executeMethod", "LocSuite.I2Migrator.Editor.Batch.I2MigratorCli.RunFromCommandLine",
+                "--source", fixturePath,
+                "--mode", "dry-run",
+                "--output-dir", outputDirectory,
+                "--report-dir", _reportDirectory,
+                "--no-scan-scenes",
+                "--no-scan-scripts"
+            }, logs.Add, errors.Add);
+
+            Assert.That(cliExit, Is.EqualTo(0), string.Join("\n", errors));
+            byte[] cliDryJson = File.ReadAllBytes(jsonPath);
+            byte[] cliDryMarkdown = File.ReadAllBytes(markdownPath);
+
+            File.Delete(jsonPath);
+            File.Delete(markdownPath);
+
+            _parityWindow = UnityEngine.ScriptableObject.CreateInstance<I2MigratorWindow>();
+            _parityWindow.titleContent = new GUIContent("LocSuite I2 Migrator");
+            _parityWindow.minSize = new Vector2(720f, 540f);
+            _parityWindow.hideFlags = HideFlags.HideAndDontSave;
+            _parityWindow.CreateGUI();
+
+            _parityWindow.rootVisualElement.Q<TextField>("output-directory-field").value = outputDirectory;
+            _parityWindow.rootVisualElement.Q<TextField>("report-output-directory-field").value = _reportDirectory;
+            _parityWindow.rootVisualElement.Q<Toggle>("scan-scenes-prefabs-toggle").value = false;
+            _parityWindow.rootVisualElement.Q<Toggle>("scan-csharp-scripts-toggle").value = false;
+            _parityWindow.rootVisualElement.Q<Toggle>("remove-i2-components-toggle").value = false;
+            Assert.That(_parityWindow.AddSourcePathForTests(fixturePath), Is.True);
+
+            _parityWindow.RunDryRunPreview();
+            Assert.That(_parityWindow.LastDryRunResult.Succeeded, Is.True);
+            Assert.That(_parityWindow.ExportReports(), Is.True, _parityWindow.LastExportError);
+
+            byte[] windowDryJson = File.ReadAllBytes(jsonPath);
+            byte[] windowDryMarkdown = File.ReadAllBytes(markdownPath);
+            Assert.That(BytesEqual(cliDryJson, windowDryJson), Is.True,
+                "CLI and UI window dry-run JSON reports must be byte-identical for the same fixture and options.");
+            Assert.That(BytesEqual(cliDryMarkdown, windowDryMarkdown), Is.True,
+                "CLI and UI window dry-run Markdown reports must be byte-identical for the same fixture and options.");
+
+            // Also verify execute parity on identical fresh project state and output directory.
+            File.Delete(jsonPath);
+            File.Delete(markdownPath);
+            string parityDirCli = _tempRoot + "/ParityExecCli";
+            int cliExecExit = I2MigratorCli.Run(new[]
+            {
+                "Unity.exe",
+                "-batchmode",
+                "-nographics",
+                "-quit",
+                "-projectPath", Directory.GetCurrentDirectory(),
+                "-executeMethod", "LocSuite.I2Migrator.Editor.Batch.I2MigratorCli.RunFromCommandLine",
+                "--source", fixturePath,
+                "--mode", "execute",
+                "--output-dir", parityDirCli,
+                "--report-dir", _reportDirectory,
+                "--no-scan-scenes",
+                "--no-scan-scripts"
+            }, logs.Add, errors.Add);
+            Assert.That(cliExecExit, Is.EqualTo(0), string.Join("\n", errors));
+
+            string cliExecJson = File.ReadAllText(jsonPath);
+            string cliExecMarkdown = File.ReadAllText(markdownPath);
+
+            // Reset Localization assets before executing via EditorWindow into the same clean state.
+            LocalizationEditorSettings.ActiveLocalizationSettings = null;
+            if (AssetDatabase.IsValidFolder(parityDirCli))
+            {
+                AssetDatabase.DeleteAsset(parityDirCli);
+            }
+            AssetDatabase.Refresh();
+            File.Delete(jsonPath);
+            File.Delete(markdownPath);
+
+            _parityWindow.rootVisualElement.Q<TextField>("output-directory-field").value = parityDirCli;
+            _parityWindow.RefreshWorkflowStateForTests();
+            _parityWindow.RunDryRunPreview();
+            _parityWindow.ApplyReviewedPlan();
+            Assert.That(_parityWindow.LastExecutionResult, Is.Not.Null);
+            Assert.That(_parityWindow.LastExecutionResult.Succeeded, Is.True,
+                string.Join("\n", _parityWindow.LastExecutionResult.Errors));
+
+            string windowExecJson = File.ReadAllText(jsonPath);
+            string windowExecMarkdown = File.ReadAllText(markdownPath);
+            Assert.That(windowExecJson, Is.EqualTo(cliExecJson),
+                "CLI and UI window execute JSON reports must match identically from the same initial project state.");
+            Assert.That(windowExecMarkdown, Is.EqualTo(cliExecMarkdown),
+                "CLI and UI window execute Markdown reports must match identically from the same initial project state.");
+        }
+
+        private static int FindLogIndex(IReadOnlyList<string> logs, string prefix)
+        {
+            for (int i = 0; i < logs.Count; i++)
+            {
+                if (logs[i] != null && logs[i].StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private static string ResolvePackageFixturePath(string fileName)
+        {
+            UnityEditor.PackageManager.PackageInfo packageInfo =
+                UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(I2MigratorCliTests).Assembly);
+            string packageRoot = packageInfo != null && Directory.Exists(packageInfo.resolvedPath)
+                ? packageInfo.resolvedPath
+                : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "../Packages/dev.janbures.locsuite.i2-migrator"));
+            return Path.GetFullPath(Path.Combine(packageRoot, "Tests/Editor/Fixtures/" + fileName)).Replace('\\', '/');
         }
 
         private string[] BuildArgs(params string[] extra)

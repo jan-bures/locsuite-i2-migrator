@@ -164,9 +164,11 @@ namespace LocSuite.I2Migrator.Editor.Batch
                         return false;
                     }
 
-                    if (index + 1 >= args.Count || IsFlagToken(args[index + 1]))
+                    if (index + 1 >= args.Count ||
+                        IsFlagToken(args[index + 1]) ||
+                        string.IsNullOrWhiteSpace(args[index + 1]))
                     {
-                        error = "Missing value for " + token + ".";
+                        error = "Missing or empty value for " + token + ".";
                         return false;
                     }
 
@@ -374,8 +376,8 @@ namespace LocSuite.I2Migrator.Editor.Batch
                     return true;
                 case "--locale-map":
                     int separator = value.IndexOf('=');
-                    string mapKey = separator > 0 ? value.Substring(0, separator) : string.Empty;
-                    string mapValue = separator > 0 ? value.Substring(separator + 1) : string.Empty;
+                    string mapKey = separator > 0 ? value.Substring(0, separator).Trim() : string.Empty;
+                    string mapValue = separator > 0 ? value.Substring(separator + 1).Trim() : string.Empty;
                     if (mapKey.Length == 0 || mapValue.Length == 0)
                     {
                         error = "Invalid --locale-map '" + value + "'. Expected --locale-map <i2-code>=<unity-code>.";
