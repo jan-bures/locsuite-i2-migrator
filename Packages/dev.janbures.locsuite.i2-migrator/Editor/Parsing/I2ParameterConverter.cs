@@ -327,7 +327,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             {
                 char c = input[index];
 
-                if (c == '{' && index + 1 < input.Length && input[index + 1] == '{')
+                if (inputIsSmart && c == '{' && index + 1 < input.Length && input[index + 1] == '{')
                 {
                     FlushLiteral(tokens, literal);
                     tokens.Add(Token.Create(PartKind.EscapedLiteral, "{{"));
@@ -335,7 +335,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     continue;
                 }
 
-                if (c == '}' && index + 1 < input.Length && input[index + 1] == '}')
+                if (inputIsSmart && c == '}' && index + 1 < input.Length && input[index + 1] == '}')
                 {
                     FlushLiteral(tokens, literal);
                     tokens.Add(Token.Create(PartKind.EscapedLiteral, "}}"));
@@ -349,6 +349,19 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     int parameterEnd = FindParameterEnd(input, index);
                     if (parameterEnd < 0)
                     {
+                        bool hasNestedOpen = input.IndexOf("{[", index + 2, StringComparison.Ordinal) >= 0;
+                        if (hasNestedOpen)
+                        {
+                            tokens.Add(Token.Create(
+                                PartKind.UnresolvedI2,
+                                input.Substring(index),
+                                null,
+                                null,
+                                ManualReviewCategory.NestedParameter));
+                            index = input.Length;
+                            continue;
+                        }
+
                         tokens.Add(Token.Create(PartKind.StrayBrace, "{"));
                         index++;
                         continue;

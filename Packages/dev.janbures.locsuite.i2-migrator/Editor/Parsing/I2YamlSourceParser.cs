@@ -251,6 +251,19 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     model.ParseWarnings.Add(
                         "Language entry " + i + " repeats the code '" + code +
                         "' of an earlier language and was mapped to the same column.");
+                    I2LanguageEntry existing = model.Languages[existingIndex];
+                    if (existing.Flags != flags && existing.Flags != 0 && flags != 0)
+                    {
+                        model.ParseWarnings.Add(
+                            "Language '" + (existing.Name.Length > 0 ? existing.Name : existing.Code) +
+                            "' has conflicting flags (" + existing.Flags + " vs " + flags +
+                            ") across duplicate rows; the first value was kept.");
+                    }
+                    else if (existing.Flags == 0 && flags != 0)
+                    {
+                        existing.Flags = flags;
+                    }
+
                     sourceToTargetIndex.Add(existingIndex);
                     continue;
                 }
@@ -886,8 +899,17 @@ namespace LocSuite.I2Migrator.Editor.Parsing
         {
             public int Indent;
             public string Text;
+            public string RawText;
             public bool IsBlank;
+            public bool IsComment;
             public int LineNumber;
+        }
+
+        private struct BlockScalarLine
+        {
+            public string Text;
+            public bool IsBlank;
+            public bool IsMoreIndented;
         }
 
         private sealed class YamlDocument
@@ -983,16 +1005,15 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     }
 
                     string text = raw.Substring(indent).TrimEnd(' ', '\t');
-                    if (text.StartsWith("#", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
+                    bool isComment = text.StartsWith("#", StringComparison.Ordinal);
 
                     current.Lines.Add(new YamlLine
                     {
                         Indent = indent,
                         Text = text,
+                        RawText = raw,
                         IsBlank = text.Length == 0,
+                        IsComment = isComment,
                         LineNumber = i + 1
                     });
                 }
@@ -1015,12 +1036,18 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 int start = ampersand + 1;
                 int end = start;
+                if (end < headerLine.Length && (headerLine[end] == '-' || headerLine[end] == '+'))
+                {
+                    end++;
+                }
+
+                int digitsStart = end;
                 while (end < headerLine.Length && headerLine[end] >= '0' && headerLine[end] <= '9')
                 {
                     end++;
                 }
 
-                if (end == start)
+                if (end == digitsStart)
                 {
                     return 0;
                 }
@@ -1220,30 +1247,32 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 if (first == '[')
                 {
-                    return ReadFlowSequence(text);
+                    return ReadFlowSequence(text, ownerIndent);
                 }
 
                 if (first == '{')
                 {
-                    return YamlNode.NewScalar(ReadBalancedFlow(text, '{', '}'));
+                    return YamlNode.NewScalar(ReadBalancedFlow(text, '{', '}', ownerIndent));
                 }
 
                 if (first == '\'')
                 {
-                    return YamlNode.NewScalar(DecodeSingleQuoted(text, ConsumeContinuationLine, _scalarLineNumber));
+                    return YamlNode.NewScalar(
+                        DecodeSingleQuoted(text, () => ConsumeContinuationLine(ownerIndent), _scalarLineNumber));
                 }
 
                 if (first == '"')
                 {
-                    return YamlNode.NewScalar(DecodeDoubleQuoted(text, ConsumeContinuationLine, _scalarLineNumber));
+                    return YamlNode.NewScalar(
+                        DecodeDoubleQuoted(text, () => ConsumeContinuationLine(ownerIndent), _scalarLineNumber));
                 }
 
                 return YamlNode.NewScalar(ReadFoldedScalar(text, ownerIndent));
             }
 
-            private YamlNode ReadFlowSequence(string text)
+            private YamlNode ReadFlowSequence(string text, int ownerIndent)
             {
-                string combined = ReadBalancedFlow(text, '[', ']');
+                string combined = ReadBalancedFlow(text, '[', ']', ownerIndent);
                 YamlNode node = YamlNode.NewSequence();
                 string trimmed = combined.Trim();
                 if (trimmed.Length < 2)
@@ -1287,7 +1316,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         continue;
                     }
 
-                    if (line.Indent <= ownerIndent)
+                    if (line.IsComment || line.Indent <= ownerIndent)
                     {
                         break;
                     }
@@ -1313,6 +1342,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             {
                 char style = indicatorText[0];
                 char chomping = ' ';
+                int explicitIndent = 0;
                 for (int i = 1; i < indicatorText.Length; i++)
                 {
                     char c = indicatorText[i];
@@ -1322,24 +1352,69 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         continue;
                     }
 
+                    if (c >= '1' && c <= '9')
+                    {
+                        explicitIndent = c - '0';
+                        continue;
+                    }
+
                     break;
                 }
 
-                List<string> collected = new List<string>();
+                int blockIndent = explicitIndent > 0 ? ownerIndent + explicitIndent : 0;
+                List<YamlLine> rawCollected = new List<YamlLine>();
                 while (_position < _lines.Count)
                 {
                     YamlLine line = _lines[_position];
-                    if (!line.IsBlank && line.Indent <= ownerIndent)
+                    if (!line.IsBlank)
                     {
-                        break;
+                        if (line.Indent <= ownerIndent)
+                        {
+                            break;
+                        }
+
+                        if (blockIndent == 0)
+                        {
+                            blockIndent = line.Indent;
+                        }
+                        else if (line.Indent < blockIndent)
+                        {
+                            break;
+                        }
                     }
 
-                    collected.Add(line.IsBlank ? string.Empty : line.Text);
+                    rawCollected.Add(line);
                     _position++;
                 }
 
+                List<BlockScalarLine> collected = new List<BlockScalarLine>(rawCollected.Count);
+                for (int i = 0; i < rawCollected.Count; i++)
+                {
+                    YamlLine line = rawCollected[i];
+                    if (line.IsBlank)
+                    {
+                        collected.Add(new BlockScalarLine
+                        {
+                            Text = string.Empty,
+                            IsBlank = true,
+                            IsMoreIndented = false
+                        });
+                        continue;
+                    }
+
+                    string raw = line.RawText ?? line.Text ?? string.Empty;
+                    int strip = blockIndent <= raw.Length ? blockIndent : line.Indent;
+                    string stripped = raw.Substring(strip);
+                    collected.Add(new BlockScalarLine
+                    {
+                        Text = stripped,
+                        IsBlank = false,
+                        IsMoreIndented = stripped.Length > 0 && (stripped[0] == ' ' || stripped[0] == '\t')
+                    });
+                }
+
                 int lastContent = collected.Count - 1;
-                while (lastContent >= 0 && collected[lastContent].Length == 0)
+                while (lastContent >= 0 && collected[lastContent].IsBlank)
                 {
                     lastContent--;
                 }
@@ -1360,29 +1435,39 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                             body.Append('\n');
                         }
 
-                        body.Append(collected[i]);
+                        body.Append(collected[i].Text);
                     }
                 }
                 else
                 {
                     int pendingBreaks = 0;
                     bool hasContent = false;
+                    bool prevMoreIndented = false;
                     for (int i = 0; i <= lastContent; i++)
                     {
-                        if (collected[i].Length == 0)
+                        if (collected[i].IsBlank)
                         {
                             pendingBreaks++;
                             continue;
                         }
 
+                        bool currMoreIndented = collected[i].IsMoreIndented;
                         if (hasContent)
                         {
-                            body.Append(pendingBreaks == 0 ? " " : new string('\n', pendingBreaks));
+                            if (prevMoreIndented || currMoreIndented)
+                            {
+                                body.Append('\n', pendingBreaks + 1);
+                            }
+                            else
+                            {
+                                body.Append(pendingBreaks == 0 ? " " : new string('\n', pendingBreaks));
+                            }
                         }
 
                         pendingBreaks = 0;
                         hasContent = true;
-                        body.Append(collected[i]);
+                        prevMoreIndented = currMoreIndented;
+                        body.Append(collected[i].Text);
                     }
                 }
 
@@ -1399,7 +1484,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return body.ToString() + "\n";
             }
 
-            private string ReadBalancedFlow(string text, char open, char close)
+            private string ReadBalancedFlow(string text, char open, char close, int ownerIndent)
             {
                 StringBuilder builder = new StringBuilder();
                 string currentLine = text;
@@ -1467,7 +1552,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         index++;
                     }
 
-                    string nextLine = ConsumeContinuationLine();
+                    string nextLine = ConsumeContinuationLine(ownerIndent);
                     if (nextLine == null)
                     {
                         return builder.ToString();
@@ -1584,7 +1669,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return text;
             }
 
-            private string ConsumeContinuationLine()
+            private string ConsumeContinuationLine(int ownerIndent)
             {
                 if (_position >= _lines.Count)
                 {
@@ -1592,6 +1677,11 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 }
 
                 YamlLine line = _lines[_position];
+                if (!line.IsBlank && line.Indent <= ownerIndent)
+                {
+                    return null;
+                }
+
                 _position++;
                 return line.IsBlank ? string.Empty : line.Text;
             }
@@ -1685,16 +1775,18 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         {
                             // A backslash at the end of the line is an escaped line break: the
                             // lines are joined with no separator and the continuation line's
-                            // leading whitespace is stripped.
-                            FlushUtf8Bytes(builder, pendingBytes);
+                            // leading whitespace is stripped. Pending UTF-8 bytes stay buffered so
+                            // split \xHH sequences across a line break still decode together.
                             if (nextLineProvider == null)
                             {
+                                FlushUtf8Bytes(builder, pendingBytes);
                                 throw CreateUnterminatedQuoteError("double", openingLine);
                             }
 
                             string continued = nextLineProvider();
                             if (continued == null)
                             {
+                                FlushUtf8Bytes(builder, pendingBytes);
                                 throw CreateUnterminatedQuoteError("double", openingLine);
                             }
 
@@ -1940,7 +2032,8 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
             private void SkipBlanks()
             {
-                while (_position < _lines.Count && _lines[_position].IsBlank)
+                while (_position < _lines.Count &&
+                       (_lines[_position].IsBlank || _lines[_position].IsComment))
                 {
                     _position++;
                 }

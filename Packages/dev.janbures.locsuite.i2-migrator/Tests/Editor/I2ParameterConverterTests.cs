@@ -513,5 +513,26 @@ namespace LocSuite.I2Migrator.Editor.Tests
             CollectionAssert.AreEqual(new[] { "items", "0" }, result.ParameterNames);
             Assert.That(result.ReviewItems, Is.Empty);
         }
+
+        [Test]
+        public void Convert_RawInputWithDoubleBraces_EscapesEveryBraceWhenPromoted()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("Show {{braces}} {[Item1]}");
+
+            Assert.That(result.IsSmart, Is.True);
+            Assert.That(result.ConvertedText, Is.EqualTo("Show {{{{braces}}}} {Item1}"));
+            CollectionAssert.AreEqual(new[] { "Item1" }, result.ParameterNames);
+        }
+
+        [Test]
+        public void Convert_UnclosedOuterParameterContainingValidInner_DoesNotPromoteInner()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("{[outer {[Item1]}");
+
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ConvertedText, Is.EqualTo("{[outer {[Item1]}"));
+            Assert.IsEmpty(result.ParameterNames);
+            Assert.IsTrue(result.ReviewItems.Exists(r => r.Severity == ManualReviewSeverity.ActionRequired));
+        }
     }
 }

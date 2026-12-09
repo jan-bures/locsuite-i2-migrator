@@ -152,5 +152,16 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(formatted, Is.EqualTo("Alice scored 10 points"));
         }
+
+        [Test]
+        public void Convert_RawDoubleBracesWithParameter_RendersLiteralDoubleBracesInSmartFormat()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("Show {{braces}} {[Item1]}");
+
+            Assert.That(result.IsSmart, Is.True);
+            string formatted = NewFormatter().Format(result.ConvertedText, new { Item1 = "Alice" });
+
+            Assert.That(formatted, Is.EqualTo("Show {{braces}} Alice"));
+        }
     }
 }

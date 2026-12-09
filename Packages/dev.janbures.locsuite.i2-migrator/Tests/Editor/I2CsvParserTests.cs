@@ -863,6 +863,43 @@ namespace LocSuite.I2Migrator.Editor.Tests
             first.TryGetTerm("Hello", out I2TermEntry hello);
             Assert.That(hello.GetTranslation(0), Is.EqualTo("Hi"));
         }
+
+        [Test]
+        public void ParseCsv_KeepsBareAndCodedEnglishColumnsDistinct_InBothOrders()
+        {
+            I2SourceModel bareFirst = I2CsvParser.ParseCsv(
+                "Key,English,English [en],English [en-GB]\n" +
+                "Greeting,Bare,US,UK\n");
+
+            Assert.That(bareFirst.Languages.Count, Is.EqualTo(3));
+            Assert.That(bareFirst.Languages[0].Code, Is.EqualTo(string.Empty));
+            Assert.That(bareFirst.Languages[0].HasExplicitCode, Is.False);
+            Assert.That(bareFirst.Languages[1].Code, Is.EqualTo("en"));
+            Assert.That(bareFirst.Languages[2].Code, Is.EqualTo("en-GB"));
+            bareFirst.TryGetTerm("Greeting", out I2TermEntry bareFirstTerm);
+            CollectionAssert.AreEqual(new[] { "Bare", "US", "UK" }, bareFirstTerm.Translations);
+
+            I2SourceModel codedFirst = I2CsvParser.ParseCsv(
+                "Key,English [en],English [en-GB],English\n" +
+                "Greeting,US,UK,Bare\n");
+
+            Assert.That(codedFirst.Languages.Count, Is.EqualTo(3));
+            Assert.That(codedFirst.Languages[0].Code, Is.EqualTo("en"));
+            Assert.That(codedFirst.Languages[1].Code, Is.EqualTo("en-GB"));
+            Assert.That(codedFirst.Languages[2].Code, Is.EqualTo(string.Empty));
+            codedFirst.TryGetTerm("Greeting", out I2TermEntry codedFirstTerm);
+            CollectionAssert.AreEqual(new[] { "US", "UK", "Bare" }, codedFirstTerm.Translations);
+        }
+
+        [Test]
+        public void ParseCsv_ReportsPhysicalLineNumber_AfterCrOnlyNewlineInsideQuotedField()
+        {
+            string crOnlyCsv = "Key,English,French\rT,\"first\rsecond\",\"unfinished";
+
+            FormatException ex = Assert.Throws<FormatException>(() => { I2CsvParser.ParseCsv(crOnlyCsv); });
+
+            StringAssert.Contains("line 3", ex.Message);
+        }
     }
 
     [TestFixture]

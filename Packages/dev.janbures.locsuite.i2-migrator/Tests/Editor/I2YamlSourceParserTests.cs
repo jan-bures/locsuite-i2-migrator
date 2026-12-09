@@ -1123,5 +1123,108 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.Throws<FileNotFoundException>(() => { I2YamlSourceParser.ParseFile(missing); });
         }
+
+        [Test]
+        public void ParseAll_PreservesNegativeComponentFileIds()
+        {
+            const string content =
+                "--- !u!114 &-111\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: First/Term\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - One\n" +
+                "--- !u!114 &-222\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: Second/Term\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Two\n";
+
+            List<I2SourceModel> models = I2YamlSourceParser.ParseAll(content, "Assets/Multi.prefab");
+
+            Assert.That(models.Count, Is.EqualTo(2));
+            Assert.That(models[0].ComponentFileId, Is.EqualTo(-111));
+            Assert.That(models[1].ComponentFileId, Is.EqualTo(-222));
+            Assert.That(models[0].SourceName, Is.EqualTo("Multi#-111"));
+            Assert.That(models[1].SourceName, Is.EqualTo("Multi#-222"));
+        }
+
+        [Test]
+        public void Parse_ThrowsFormatException_WhenUnclosedDescriptionPrecedesNextQuotedTranslation()
+        {
+            string terms =
+                "    - Term: Broken\n" +
+                "      TermType: 0\n" +
+                "      Description: \"unterminated\n" +
+                "      Languages:\n" +
+                "      - \"Hello\"\n";
+
+            FormatException ex = Assert.Throws<FormatException>(
+                () => { I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms)); });
+
+            StringAssert.Contains("double-quoted scalar", ex.Message);
+        }
+
+        [Test]
+        public void Parse_BlockScalarsPreserveHashLinesAndRelativeIndentation()
+        {
+            string terms =
+                "    - Term: LiteralBlock\n" +
+                "      TermType: 0\n" +
+                "      Description: |-\n" +
+                "        # Heading\n" +
+                "          indented child\n" +
+                "        tail\n" +
+                "      Languages:\n" +
+                "      - >-\n" +
+                "        Line one\n" +
+                "        line two\n" +
+                "          # indented comment\n" +
+                "          kept indent\n" +
+                "        final line\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("LiteralBlock", out I2TermEntry lit);
+            Assert.That(lit.Description, Is.EqualTo("# Heading\n  indented child\ntail"));
+            Assert.That(
+                lit.GetTranslation(0),
+                Is.EqualTo("Line one line two\n  # indented comment\n  kept indent\nfinal line"));
+        }
+
+        [Test]
+        public void Parse_WarnsWhenDuplicateLanguageRowsHaveConflictingNonzeroFlags()
+        {
+            const string languages =
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "      Flags: 1\n" +
+                "    - Name: English Copy\n" +
+                "      Code: en\n" +
+                "      Flags: 2\n";
+            const string terms =
+                "    - Term: Greeting\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Hello\n" +
+                "      - \n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(languages, terms));
+
+            Assert.That(model.Languages.Count, Is.EqualTo(1));
+            Assert.That(model.Languages[0].Flags, Is.EqualTo(1));
+            Assert.IsTrue(model.ParseWarnings.Exists(w => w.IndexOf("conflicting flags", StringComparison.OrdinalIgnoreCase) >= 0));
+        }
     }
 }

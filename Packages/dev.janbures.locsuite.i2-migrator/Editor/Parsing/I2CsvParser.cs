@@ -363,6 +363,20 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         continue;
                     }
 
+                    if (c == '\r')
+                    {
+                        lineNumber++;
+                        field.Append(c);
+                        index++;
+                        if (index < content.Length && content[index] == '\n')
+                        {
+                            field.Append('\n');
+                            index++;
+                        }
+
+                        continue;
+                    }
+
                     if (c == '\n')
                     {
                         lineNumber++;
@@ -514,20 +528,20 @@ namespace LocSuite.I2Migrator.Editor.Parsing
         private static int FindLanguageIndex(List<I2LanguageEntry> languages, string name, string code)
         {
             bool hasCode = !string.IsNullOrEmpty(code);
-            for (int i = 0; i < languages.Count; i++)
+            if (hasCode)
             {
-                I2LanguageEntry language = languages[i];
-                if (language == null)
+                for (int i = 0; i < languages.Count; i++)
                 {
-                    continue;
+                    I2LanguageEntry language = languages[i];
+                    if (language != null &&
+                        !string.IsNullOrEmpty(language.Code) &&
+                        string.Equals(language.Code, code, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
                 }
 
-                if (hasCode &&
-                    !string.IsNullOrEmpty(language.Code) &&
-                    string.Equals(language.Code, code, StringComparison.OrdinalIgnoreCase))
-                {
-                    return i;
-                }
+                return -1;
             }
 
             if (string.IsNullOrEmpty(name))
@@ -538,13 +552,8 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             for (int i = 0; i < languages.Count; i++)
             {
                 I2LanguageEntry language = languages[i];
-                if (language == null)
-                {
-                    continue;
-                }
-
-                bool codeMissing = string.IsNullOrEmpty(language.Code) || !hasCode;
-                if (codeMissing &&
+                if (language != null &&
+                    string.IsNullOrEmpty(language.Code) &&
                     !string.IsNullOrEmpty(language.Name) &&
                     string.Equals(language.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
