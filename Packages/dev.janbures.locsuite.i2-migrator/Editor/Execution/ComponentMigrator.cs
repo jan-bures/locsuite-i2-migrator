@@ -987,7 +987,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return missingIds;
             }
 
-            GameObject assetRoot = AssetDatabase.LoadMainAssetAtPath<GameObject>(assetPath);
+            GameObject assetRoot = AssetDatabase.LoadMainAssetAtPath(assetPath) as GameObject;
             if (assetRoot == null)
             {
                 return missingIds;
