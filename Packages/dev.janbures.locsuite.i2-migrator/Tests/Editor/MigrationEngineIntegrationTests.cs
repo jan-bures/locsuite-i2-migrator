@@ -862,20 +862,23 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(untouched.Value, Is.EqualTo("{[COUNT]} existing smart string"));
             Assert.That(untouched.IsSmart, Is.True, "A preexisting Smart String must stay untouched when its plural entry is held for review.");
 
-            Assert.That(GetTable("UI", "fr").GetEntry("AppleCount").Value, Is.EqualTo("{[COUNT]} pommes"));
+            StringTableEntry frenchEntry = GetTable("UI", "fr").GetEntry("AppleCount");
+            Assert.NotNull(frenchEntry);
+            Assert.That(frenchEntry.Value, Is.EqualTo("{COUNT} pommes"));
+            Assert.That(frenchEntry.IsSmart, Is.True, "Valid non-plural sibling entries should still convert to Smart Strings.");
             Assert.That(GetTable("UI", "en").GetEntry("Title").Value, Is.EqualTo("Title"));
             Assert.That(GetTable("UI", "fr").GetEntry("Title").Value, Is.EqualTo("Titre"));
             Assert.That(GetTable("UI", "ja").GetEntry("AppleCount"), Is.Null, "A missing plural entry must not be added.");
 
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
-            GameObject appleObject = FindChild(prefab.transform, "Root/Apple").gameObject;
+            GameObject appleObject = FindChild(prefab.transform, "PluralContract/Apple").gameObject;
             Assert.That(appleObject.GetComponent<LocalizeStringEvent>(), Is.Null);
             Assert.That(
                 GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(appleObject),
                 Is.EqualTo(1),
                 "The dependent I2 component must stay intact while its plural entry needs review.");
 
-            GameObject titleObject = FindChild(prefab.transform, "Root/Title").gameObject;
+            GameObject titleObject = FindChild(prefab.transform, "PluralContract/Title").gameObject;
             LocalizeStringEvent titleLocalizer = titleObject.GetComponent<LocalizeStringEvent>();
             Assert.NotNull(titleLocalizer);
             Assert.That(titleLocalizer.StringReference.TableEntryReference.Key, Is.EqualTo("Title"));
