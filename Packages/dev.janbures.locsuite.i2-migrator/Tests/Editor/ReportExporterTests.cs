@@ -296,6 +296,71 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void ExportMarkdown_IncludesSuggestedActionAndSuggestionColumns()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            string markdown = ReportExporter.ExportMarkdown(plan);
+
+            Assert.That(markdown, Does.Contain("| Suggested Action |"));
+            Assert.That(markdown, Does.Contain("| Suggestion |"));
+            Assert.That(markdown, Does.Contain("| Asset | Line | Symbol | Snippet | Suggestion |"));
+            Assert.That(
+                markdown,
+                Does.Contain("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |"));
+            Assert.That(markdown, Does.Contain("Replace with a LocalizedString reference."));
+            Assert.That(markdown, Does.Contain("Migrate this term by hand"));
+        }
+
+        [Test]
+        public void ExportMarkdown_EscapesSuggestedActionPipes()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            plan.ManualReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.DuplicateTerm,
+                ManualReviewSeverity.Warning,
+                "Assets/Synthetic/I2Languages.asset",
+                string.Empty,
+                "UI/Title",
+                "en",
+                string.Empty,
+                "Rename A | B",
+                "Two terms collide."));
+
+            string markdown = ReportExporter.ExportMarkdown(plan);
+
+            Assert.That(markdown, Does.Contain("Rename A \\| B"));
+        }
+
+        [Test]
+        public void WriteReports_RecordsReportPathsInsideWrittenFiles()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            MigrationResult result = BuildSampleResult(plan);
+            string directory = NewTempDirectory();
+
+            try
+            {
+                ReportExporter.WriteReports(directory, plan, result);
+
+                string json = File.ReadAllText(result.JsonReportPath);
+                string markdown = File.ReadAllText(result.MarkdownReportPath);
+
+                Assert.That(result.JsonReportPath, Is.Not.Empty);
+                Assert.That(result.MarkdownReportPath, Is.Not.Empty);
+                AssertValidJson(json);
+                Assert.That(json, Does.Contain("jsonReportPath"));
+                Assert.That(json, Does.Contain("markdownReportPath"));
+                Assert.That(json, Does.Contain(result.JsonReportPath.Replace("\\", "\\\\")));
+                Assert.That(markdown, Does.Contain(result.JsonReportPath));
+                Assert.That(markdown, Does.Contain(result.MarkdownReportPath));
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        [Test]
         public void Export_EmptyPlan_IsStillValid()
         {
             MigrationPlan plan = new MigrationPlan();

@@ -284,8 +284,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
             else
             {
-                builder.Append("| Asset | Line | Symbol | Snippet |\n");
-                builder.Append("| --- | --- | --- | --- |\n");
+                builder.Append("| Asset | Line | Symbol | Snippet | Suggestion |\n");
+                builder.Append("| --- | --- | --- | --- | --- |\n");
                 for (int i = 0; i < plan.CSharpUsages.Count; i++)
                 {
                     PlannedCSharpUsage usage = plan.CSharpUsages[i];
@@ -293,7 +293,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         .Append(EscapeCell(usage.AssetPath)).Append(" | ")
                         .Append(usage.LineNumber.ToString(CultureInfo.InvariantCulture)).Append(" | ")
                         .Append(EscapeCell(usage.Symbol)).Append(" | ")
-                        .Append(EscapeCell(usage.LineSnippet)).Append(" |\n");
+                        .Append(EscapeCell(usage.LineSnippet)).Append(" | ")
+                        .Append(EscapeCell(usage.Suggestion)).Append(" |\n");
                 }
 
                 builder.Append('\n');
@@ -306,8 +307,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
             else
             {
-                builder.Append("| Category | Severity | Asset | Object | Term | Locale | Details |\n");
-                builder.Append("| --- | --- | --- | --- | --- | --- | --- |\n");
+                builder.Append("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |\n");
+                builder.Append("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
                 for (int i = 0; i < plan.ManualReviewItems.Count; i++)
                 {
                     ManualReviewItem item = plan.ManualReviewItems[i];
@@ -318,6 +319,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         .Append(EscapeCell(item.ObjectPath)).Append(" | ")
                         .Append(EscapeCell(item.TermKey)).Append(" | ")
                         .Append(EscapeCell(item.LocaleCode)).Append(" | ")
+                        .Append(EscapeCell(item.SuggestedAction)).Append(" | ")
                         .Append(EscapeCell(item.Details)).Append(" |\n");
                 }
 
@@ -339,6 +341,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     .Append(result.CreatedTableAssets.Count.ToString(CultureInfo.InvariantCulture)).Append('\n');
                 builder.Append("- Mutated assets: ")
                     .Append(result.MutatedAssetPaths.Count.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                builder.Append("- JSON report: ")
+                    .Append(EscapeCell(result.JsonReportPath)).Append('\n');
+                builder.Append("- Markdown report: ")
+                    .Append(EscapeCell(result.MarkdownReportPath)).Append('\n');
                 builder.Append("- Errors: ")
                     .Append(result.Errors.Count.ToString(CultureInfo.InvariantCulture)).Append("\n\n");
 
@@ -382,14 +388,16 @@ namespace LocSuite.I2Migrator.Editor.Execution
             string jsonPath = Path.Combine(directory, JsonReportFileName);
             string markdownPath = Path.Combine(directory, MarkdownReportFileName);
 
-            File.WriteAllText(jsonPath, ExportJson(plan, result, generatedUtc), Utf8NoBom);
-            File.WriteAllText(markdownPath, ExportMarkdown(plan, result, generatedUtc), Utf8NoBom);
-
+            // Record the paths before serializing so the written JSON and Markdown already name
+            // the files that contain them.
             if (result != null)
             {
                 result.JsonReportPath = jsonPath;
                 result.MarkdownReportPath = markdownPath;
             }
+
+            File.WriteAllText(jsonPath, ExportJson(plan, result, generatedUtc), Utf8NoBom);
+            File.WriteAllText(markdownPath, ExportMarkdown(plan, result, generatedUtc), Utf8NoBom);
         }
 
         private static void WriteOptions(JsonTextWriter writer, MigrationOptions options)

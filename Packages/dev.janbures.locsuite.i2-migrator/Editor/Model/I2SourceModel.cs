@@ -134,6 +134,13 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>Full path of the source file, or an empty string for in-memory content.</summary>
         public string SourcePath { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Every source path that contributed to this model, in the exact order the caller loaded
+        /// them. <see cref="SourcePath"/> stays the primary source; this list lets a multi-source
+        /// load preserve the full provenance so plan reports echo the caller's order.
+        /// </summary>
+        public List<string> SourcePaths { get; set; } = new List<string>();
+
         /// <summary>Kind of source that produced this model.</summary>
         public I2SourceKind SourceKind { get; set; }
 

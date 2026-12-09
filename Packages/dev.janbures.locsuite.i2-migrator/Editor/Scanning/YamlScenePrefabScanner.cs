@@ -114,6 +114,7 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             YamlNode body = document.Body;
             long gameObjectId = GetFileId(body.Get("m_GameObject"));
             string hierarchyPath = index.BuildHierarchyPath(gameObjectId, result.Warnings, warned);
+            string hierarchyIndexPath = index.BuildHierarchyIndexPath(gameObjectId);
 
             string primaryTerm = GetScalar(body, "mTerm");
             string secondaryTerm = GetScalar(body, "mTermSecondary");
@@ -123,6 +124,8 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 AssetPath = result.AssetPath,
                 AssetKind = result.AssetKind,
                 HierarchyPath = hierarchyPath,
+                HierarchyIndexPath = hierarchyIndexPath,
+                GameObjectFileId = gameObjectId,
                 ComponentFileId = document.FileId,
                 PrimaryTerm = primaryTerm,
                 SecondaryTerm = secondaryTerm,
@@ -182,6 +185,20 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     "No sibling component on this GameObject can receive a localized value, so the I2 " +
                     "Localize component cannot be replaced automatically."));
             }
+            else if (component.HasAmbiguousTarget)
+            {
+                result.ManualReviewItems.Add(new ManualReviewItem(
+                    ManualReviewCategory.MissingComponentTarget,
+                    ManualReviewSeverity.ActionRequired,
+                    result.AssetPath,
+                    hierarchyPath,
+                    primaryTerm,
+                    string.Empty,
+                    component.TargetComponentType.ToString(),
+                    "Keep exactly one compatible target component on this GameObject, then re-run the scan.",
+                    "More than one compatible target component (TMP_Text, UI.Text, UI.Image, or " +
+                    "SpriteRenderer) sits on this GameObject, so the migrator cannot pick a sibling safely."));
+            }
 
             return component;
         }
@@ -192,6 +209,7 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             SceneIndex index,
             PlannedComponentAction component)
         {
+            int compatibleCount = 0;
             for (int i = 0; i < componentIds.Count; i++)
             {
                 long candidateId = componentIds[i];
@@ -206,36 +224,48 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     continue;
                 }
 
+                TargetComponentKind kind;
                 if (candidate.ClassId == 212)
                 {
-                    component.TargetComponentFileId = candidateId;
-                    component.TargetComponentType = TargetComponentKind.SpriteRenderer;
-                    component.TargetLocalizerType = LocalizerComponentKind.LocalizeSpriteEvent;
-                    return;
+                    kind = TargetComponentKind.SpriteRenderer;
                 }
-
-                if (candidate.ClassId != 114)
+                else if (candidate.ClassId == 114)
+                {
+                    kind = ClassifyMonoBehaviour(candidate.Body);
+                }
+                else
                 {
                     continue;
                 }
 
-                TargetComponentKind kind = ClassifyMonoBehaviour(candidate.Body);
                 if (kind == TargetComponentKind.Unknown)
                 {
                     continue;
                 }
 
-                component.TargetComponentFileId = candidateId;
-                component.TargetComponentType = kind;
-                component.TargetLocalizerType = kind == TargetComponentKind.UiImage ||
-                                                kind == TargetComponentKind.SpriteRenderer
-                    ? LocalizerComponentKind.LocalizeSpriteEvent
-                    : LocalizerComponentKind.LocalizeStringEvent;
+                compatibleCount++;
+                if (compatibleCount == 1)
+                {
+                    component.TargetComponentFileId = candidateId;
+                    component.TargetComponentType = kind;
+                    component.TargetLocalizerType = kind == TargetComponentKind.UiImage ||
+                                                    kind == TargetComponentKind.SpriteRenderer
+                        ? LocalizerComponentKind.LocalizeSpriteEvent
+                        : LocalizerComponentKind.LocalizeStringEvent;
+                }
+            }
+
+            if (compatibleCount == 0)
+            {
+                component.TargetComponentType = TargetComponentKind.Unknown;
+                component.TargetLocalizerType = LocalizerComponentKind.None;
                 return;
             }
 
-            component.TargetComponentType = TargetComponentKind.Unknown;
-            component.TargetLocalizerType = LocalizerComponentKind.None;
+            if (compatibleCount > 1)
+            {
+                component.HasAmbiguousTarget = true;
+            }
         }
 
         private static TargetComponentKind ClassifyMonoBehaviour(YamlNode body)
@@ -266,12 +296,13 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             SceneIndex index,
             PlannedComponentAction component)
         {
-            List<Document> locals = index.GetMonoBehaviours(gameObjectId);
-            Document stringEvent = null;
-            Document assetEvent = null;
-            YamlNode stringReference = null;
-            YamlNode assetReference = null;
+            LocalizerComponentKind desired = component.TargetLocalizerType;
+            if (desired == LocalizerComponentKind.None)
+            {
+                return;
+            }
 
+            List<Document> locals = index.GetMonoBehaviours(gameObjectId);
             for (int i = 0; i < locals.Count; i++)
             {
                 Document candidate = locals[i];
@@ -280,38 +311,64 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     continue;
                 }
 
-                if (stringEvent == null &&
-                    HasKey(candidate.Body, "m_StringReference") &&
-                    HasKey(candidate.Body, "m_UpdateString"))
+                YamlNode reference;
+                YamlNode eventNode;
+                if (!TryReadLocalizer(candidate.Body, desired, out reference, out eventNode))
                 {
-                    stringEvent = candidate;
-                    stringReference = candidate.Body.Get("m_StringReference");
+                    continue;
                 }
 
-                if (assetEvent == null &&
-                    HasKey(candidate.Body, "m_AssetReference") &&
-                    HasKey(candidate.Body, "m_UpdateAsset"))
-                {
-                    assetEvent = candidate;
-                    assetReference = candidate.Body.Get("m_AssetReference");
-                }
-            }
+                string tableName;
+                string entryKey;
+                ReadLocalizedReference(reference, out tableName, out entryKey);
 
-            Document existing = stringEvent ?? assetEvent;
-            if (existing == null)
-            {
+                component.HasExistingLocalizer = true;
+                component.ExistingLocalizerType = desired;
+                component.ExistingLocalizerTable = tableName;
+                component.ExistingLocalizerKey = entryKey;
+                component.ExistingListenerCount = CountListeners(eventNode);
+                component.ExistingListenerMatchesTarget = HasMatchingListener(
+                    eventNode,
+                    desired,
+                    component.TargetComponentFileId);
                 return;
             }
+        }
 
-            string tableName;
-            string entryKey;
-            ReadLocalizedReference(stringEvent != null ? stringReference : assetReference, out tableName, out entryKey);
+        private static bool TryReadLocalizer(
+            YamlNode body,
+            LocalizerComponentKind desired,
+            out YamlNode reference,
+            out YamlNode eventNode)
+        {
+            reference = null;
+            eventNode = null;
 
-            component.HasExistingLocalizer = true;
-            component.ExistingLocalizerTable = tableName;
-            component.ExistingLocalizerKey = entryKey;
-            component.ExistingListenerCount = CountListeners(
-                existing.Body.Get(stringEvent != null ? "m_UpdateString" : "m_UpdateAsset"));
+            if (desired == LocalizerComponentKind.LocalizeStringEvent)
+            {
+                if (!HasKey(body, "m_StringReference") || !HasKey(body, "m_UpdateString"))
+                {
+                    return false;
+                }
+
+                reference = body.Get("m_StringReference");
+                eventNode = body.Get("m_UpdateString");
+                return true;
+            }
+
+            if (desired == LocalizerComponentKind.LocalizeSpriteEvent)
+            {
+                if (!HasKey(body, "m_AssetReference") || !HasKey(body, "m_UpdateAsset"))
+                {
+                    return false;
+                }
+
+                reference = body.Get("m_AssetReference");
+                eventNode = body.Get("m_UpdateAsset");
+                return true;
+            }
+
+            return false;
         }
 
         private static void ReadLocalizedReference(YamlNode reference, out string tableName, out string entryKey)
@@ -339,19 +396,77 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
         private static int CountListeners(YamlNode eventNode)
         {
+            YamlNode calls = GetPersistentCalls(eventNode);
+            return calls != null && calls.IsSequence ? calls.Sequence.Count : 0;
+        }
+
+        private static bool HasMatchingListener(
+            YamlNode eventNode,
+            LocalizerComponentKind localizerKind,
+            long targetComponentFileId)
+        {
+            YamlNode calls = GetPersistentCalls(eventNode);
+            if (calls == null || !calls.IsSequence)
+            {
+                return false;
+            }
+
+            string expectedMethod = localizerKind == LocalizerComponentKind.LocalizeSpriteEvent
+                ? "set_sprite"
+                : "set_text";
+
+            for (int i = 0; i < calls.Sequence.Count; i++)
+            {
+                YamlNode call = calls.Sequence[i];
+                if (call == null)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(GetScalar(call, "m_MethodName"), expectedMethod, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // A missing or default m_CallState is "RuntimeOnly" or "EditorAndRuntime" only when
+                // the source writes an explicit 2; anything else must not count as wired.
+                int callState;
+                if (!int.TryParse(
+                        GetScalar(call, "m_CallState"),
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out callState) ||
+                    callState != 2)
+                {
+                    continue;
+                }
+
+                if (targetComponentFileId != 0 &&
+                    GetFileId(call.Get("m_Target")) != targetComponentFileId)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        private static YamlNode GetPersistentCalls(YamlNode eventNode)
+        {
             if (eventNode == null)
             {
-                return 0;
+                return null;
             }
 
             YamlNode persistentCalls = eventNode.Get("m_PersistentCalls");
             if (persistentCalls == null)
             {
-                return 0;
+                return null;
             }
 
-            YamlNode calls = persistentCalls.Get("m_Calls");
-            return calls != null && calls.IsSequence ? calls.Sequence.Count : 0;
+            return persistentCalls.Get("m_Calls");
         }
 
         private static bool HasCallbackListener(YamlNode body)
@@ -554,6 +669,22 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
             index++;
             return ParseLong(text.Substring(index));
+        }
+
+        private static int ParseInt(string text)
+        {
+            long value = ParseLong(text);
+            if (value > int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+
+            if (value < int.MinValue)
+            {
+                return int.MinValue;
+            }
+
+            return (int)value;
         }
 
         private static long ParseLong(string text)
@@ -1001,6 +1132,8 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             private readonly Dictionary<long, List<Document>> _monoBehaviours =
                 new Dictionary<long, List<Document>>();
 
+            private Dictionary<long, int> _siblingIndexByTransform;
+
             public void Add(Document document)
             {
                 if (document == null || document.Body == null || document.Stripped)
@@ -1110,6 +1243,138 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 return string.Join("/", segments.ToArray());
             }
 
+            public string BuildHierarchyIndexPath(long gameObjectId)
+            {
+                long transformId;
+                if (!_gameObjectToTransform.TryGetValue(gameObjectId, out transformId))
+                {
+                    return string.Empty;
+                }
+
+                EnsureSiblingIndexes();
+
+                List<int> segments = new List<int>();
+                HashSet<long> visited = new HashSet<long>();
+                long current = transformId;
+                int depth = 0;
+                while (current != 0)
+                {
+                    if (++depth > MaxHierarchyDepth || !visited.Add(current))
+                    {
+                        return string.Empty;
+                    }
+
+                    TransformInfo transform;
+                    if (!_transforms.TryGetValue(current, out transform))
+                    {
+                        return string.Empty;
+                    }
+
+                    int siblingIndex;
+                    if (!_siblingIndexByTransform.TryGetValue(current, out siblingIndex))
+                    {
+                        return string.Empty;
+                    }
+
+                    segments.Add(siblingIndex);
+                    current = transform.FatherId;
+                }
+
+                segments.Reverse();
+                StringBuilder builder = new StringBuilder();
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        builder.Append('/');
+                    }
+
+                    builder.Append(segments[i].ToString(CultureInfo.InvariantCulture));
+                }
+
+                return builder.ToString();
+            }
+
+            private void EnsureSiblingIndexes()
+            {
+                if (_siblingIndexByTransform != null)
+                {
+                    return;
+                }
+
+                Dictionary<long, List<TransformInfo>> byFather =
+                    new Dictionary<long, List<TransformInfo>>();
+                foreach (KeyValuePair<long, TransformInfo> pair in _transforms)
+                {
+                    TransformInfo transform = pair.Value;
+                    List<TransformInfo> group;
+                    if (!byFather.TryGetValue(transform.FatherId, out group))
+                    {
+                        group = new List<TransformInfo>();
+                        byFather[transform.FatherId] = group;
+                    }
+
+                    group.Add(transform);
+                }
+
+                _siblingIndexByTransform = new Dictionary<long, int>();
+                foreach (KeyValuePair<long, List<TransformInfo>> pair in byFather)
+                {
+                    long fatherId = pair.Key;
+                    List<TransformInfo> group = pair.Value;
+                    List<long> ordered = new List<long>();
+
+                    TransformInfo parent;
+                    if (fatherId != 0 &&
+                        _transforms.TryGetValue(fatherId, out parent) &&
+                        parent.Children.Count > 0)
+                    {
+                        for (int i = 0; i < parent.Children.Count; i++)
+                        {
+                            long childId = parent.Children[i];
+                            TransformInfo childInfo;
+                            if (_transforms.TryGetValue(childId, out childInfo) &&
+                                childInfo.FatherId == fatherId &&
+                                !ordered.Contains(childId))
+                            {
+                                ordered.Add(childId);
+                            }
+                        }
+                    }
+
+                    List<TransformInfo> remaining = new List<TransformInfo>();
+                    for (int i = 0; i < group.Count; i++)
+                    {
+                        if (!ordered.Contains(group[i].FileId))
+                        {
+                            remaining.Add(group[i]);
+                        }
+                    }
+
+                    remaining.Sort(CompareTransformsByRootOrder);
+                    for (int i = 0; i < remaining.Count; i++)
+                    {
+                        ordered.Add(remaining[i].FileId);
+                    }
+
+                    for (int i = 0; i < ordered.Count; i++)
+                    {
+                        _siblingIndexByTransform[ordered[i]] = i;
+                    }
+                }
+            }
+
+            private static int CompareTransformsByRootOrder(TransformInfo left, TransformInfo right)
+            {
+                int compare = left.RootOrder.CompareTo(right.RootOrder);
+                if (compare != 0)
+                {
+                    return compare;
+                }
+
+                return left.FileId.CompareTo(right.FileId);
+            }
+
             private string ResolveName(long gameObjectId)
             {
                 GameObjectInfo gameObject;
@@ -1152,9 +1417,24 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             {
                 TransformInfo transform = new TransformInfo
                 {
+                    FileId = document.FileId,
                     GameObjectId = GetFileId(document.Body.Get("m_GameObject")),
-                    FatherId = GetFileId(document.Body.Get("m_Father"))
+                    FatherId = GetFileId(document.Body.Get("m_Father")),
+                    RootOrder = ParseInt(GetScalar(document.Body, "m_RootOrder"))
                 };
+
+                YamlNode children = document.Body.Get("m_Children");
+                if (children != null && children.IsSequence)
+                {
+                    for (int i = 0; i < children.Sequence.Count; i++)
+                    {
+                        long childId = GetFileId(children.Sequence[i]);
+                        if (childId != 0)
+                        {
+                            transform.Children.Add(childId);
+                        }
+                    }
+                }
 
                 _transforms[document.FileId] = transform;
                 if (transform.GameObjectId != 0 && !_gameObjectToTransform.ContainsKey(transform.GameObjectId))
@@ -1181,9 +1461,15 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
         private sealed class TransformInfo
         {
+            public long FileId;
+
             public long GameObjectId;
 
             public long FatherId;
+
+            public int RootOrder;
+
+            public List<long> Children = new List<long>();
         }
 
         private sealed class DocumentHeader

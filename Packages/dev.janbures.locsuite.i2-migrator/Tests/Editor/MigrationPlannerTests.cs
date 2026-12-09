@@ -491,6 +491,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 "UI/Menu/Title",
                 TargetComponentKind.TmpText);
             source.HasExistingLocalizer = true;
+            source.ExistingLocalizerType = LocalizerComponentKind.LocalizeStringEvent;
+            source.ExistingListenerMatchesTarget = true;
             source.ExistingLocalizerTable = "UI";
             source.ExistingLocalizerKey = "Menu/Title";
             source.ExistingListenerCount = 1;
@@ -503,6 +505,34 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(plan.Components[0].Action, Is.EqualTo(ComponentActionKind.AlreadyMigrated));
             Assert.That(plan.Summary.ComponentsAlreadyMigrated, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void BuildPlan_SchedulesMigrateWhenWiredLocalizerWillBeRemoved()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Menu/Title", I2TermType.Text, "Title"));
+
+            PlannedComponentAction source = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Title",
+                TargetComponentKind.TmpText);
+            source.HasExistingLocalizer = true;
+            source.ExistingLocalizerType = LocalizerComponentKind.LocalizeStringEvent;
+            source.ExistingListenerMatchesTarget = true;
+            source.ExistingLocalizerTable = "UI";
+            source.ExistingLocalizerKey = "Menu/Title";
+            source.ExistingListenerCount = 1;
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions { RemoveI2ComponentsAfterMigration = true },
+                null,
+                new List<PlannedComponentAction> { source });
+
+            PlannedComponentAction component = plan.Components[0];
+            Assert.That(component.Action, Is.EqualTo(ComponentActionKind.Migrate));
+            Assert.That(component.Notes, Does.Contain("keeps that wired localizer"));
+            Assert.That(plan.Summary.ComponentsMigrate, Is.EqualTo(1));
         }
 
         [Test]
@@ -695,6 +725,304 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void BuildPlan_PreservesSourcePathsOrderAndDeduplicates()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Title", I2TermType.Text, "Title"));
+            model.SourcePaths.Add("Assets/First.asset");
+            model.SourcePaths.Add("Assets/Second.csv");
+            model.SourcePaths.Add("assets/first.ASSET");
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, new MigrationOptions());
+
+            Assert.That(plan.Sources, Is.EqualTo(new[] { "Assets/First.asset", "Assets/Second.csv" }));
+        }
+
+        [Test]
+        public void BuildPlan_CollapsesDuplicateDestinationsAndKeepsFirstTerm()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/Play", I2TermType.Text, "First value"),
+                Term("UI/Menu/Play", I2TermType.Text, "Second value"));
+
+            MigrationOptions options = new MigrationOptions
+            {
+                SplitStrategy = TableSplitStrategy.CustomRegex,
+                CustomTableRegex = "^([^/]+)/(?:Menu/)?(.+)$"
+            };
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options);
+
+            Assert.That(plan.Entries.Count, Is.EqualTo(1));
+            Assert.That(plan.Entries[0].TableName, Is.EqualTo("UI"));
+            Assert.That(plan.Entries[0].EntryKey, Is.EqualTo("Play"));
+            Assert.That(plan.Entries[0].OriginalValue, Is.EqualTo("First value"));
+
+            bool found = false;
+            for (int i = 0; i < plan.ManualReviewItems.Count; i++)
+            {
+                ManualReviewItem item = plan.ManualReviewItems[i];
+                if (item.Category == ManualReviewCategory.DuplicateTerm)
+                {
+                    Assert.That(item.Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+                    Assert.That(item.LocaleCode, Is.EqualTo("en"));
+                    found = true;
+                }
+            }
+
+            Assert.That(found, Is.True);
+        }
+
+        [Test]
+        public void BuildPlan_ReportsIdenticalDuplicateDestinationsAsWarning()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/Play", I2TermType.Text, "Same value"),
+                Term("UI/Menu/Play", I2TermType.Text, "Same value"));
+
+            MigrationOptions options = new MigrationOptions
+            {
+                SplitStrategy = TableSplitStrategy.CustomRegex,
+                CustomTableRegex = "^([^/]+)/(?:Menu/)?(.+)$"
+            };
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options);
+
+            Assert.That(plan.Entries.Count, Is.EqualTo(1));
+            Assert.That(plan.Summary.ReviewWarningCount, Is.EqualTo(1));
+            Assert.That(plan.Summary.ReviewActionRequiredCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void BuildPlan_DescriptionOnlyCommentDiffUpdatesExistingEntry()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/Player/Name", I2TermType.Text, "Hello {[PlayerName]}"));
+            model.Terms[0].Description = "Shown above the avatar";
+
+            FakeSnapshot snapshot = new FakeSnapshot();
+            snapshot.Locales.Add("en");
+            snapshot.Tables.Add("UI");
+            snapshot.Entries["UI|en|Player/Name"] = new SnapshotEntry("Hello {PlayerName}", true);
+            snapshot.Comments["UI|en|Player/Name"] = "Old note";
+
+            MigrationPlan preserving = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                snapshot);
+
+            Assert.That(preserving.Entries[0].Action, Is.EqualTo(EntryActionKind.SkipExisting));
+
+            MigrationPlan overwriting = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions { PreserveExistingEntriesOnRerun = false },
+                snapshot);
+
+            Assert.That(overwriting.Entries[0].Action, Is.EqualTo(EntryActionKind.Update));
+        }
+
+        [Test]
+        public void BuildPlan_MatchingCommentKeepsEntryUnchanged()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/Player/Name", I2TermType.Text, "Hello {[PlayerName]}"));
+            model.Terms[0].Description = "Shown above the avatar";
+
+            FakeSnapshot snapshot = new FakeSnapshot();
+            snapshot.Locales.Add("en");
+            snapshot.Tables.Add("UI");
+            snapshot.Entries["UI|en|Player/Name"] = new SnapshotEntry("Hello {PlayerName}", true);
+            snapshot.Comments["UI|en|Player/Name"] = "Shown above the avatar";
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, new MigrationOptions(), snapshot);
+
+            Assert.That(plan.Entries[0].Action, Is.EqualTo(EntryActionKind.Unchanged));
+        }
+
+        [Test]
+        public void BuildPlan_UnresolvedSpriteDestinationSkipsAndResolvedAssetEntryMigrates()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("Sprites/Icon", I2TermType.Sprite, "icon_default"));
+
+            PlannedComponentAction source = Component(
+                "Root/Panel/Icon",
+                "Sprites/Icon",
+                TargetComponentKind.SpriteRenderer);
+            source.TargetLocalizerType = LocalizerComponentKind.LocalizeSpriteEvent;
+            source.GameObjectFileId = 1004;
+
+            MigrationPlan unresolved = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                new FakeSnapshot(),
+                new List<PlannedComponentAction> { source });
+
+            Assert.That(unresolved.Components[0].Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(unresolved.Summary.ReviewActionRequiredCount, Is.GreaterThanOrEqualTo(1));
+
+            FakeSnapshot snapshot = new FakeSnapshot();
+            snapshot.Locales.Add("en");
+            snapshot.AssetEntryKeys.Add("Sprites|Icon");
+
+            MigrationPlan resolved = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                snapshot,
+                new List<PlannedComponentAction> { source });
+
+            Assert.That(resolved.Components[0].Action, Is.EqualTo(ComponentActionKind.Migrate));
+        }
+
+        [Test]
+        public void BuildPlan_UnresolvedStringDestinationSkipsForManualReview()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Menu/Title", I2TermType.Text, "Title"));
+
+            PlannedComponentAction source = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Missing",
+                TargetComponentKind.TmpText);
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                new FakeSnapshot(),
+                new List<PlannedComponentAction> { source });
+
+            Assert.That(plan.Components[0].Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(plan.Components[0].Notes, Does.Contain("destination table entry is missing"));
+
+            bool found = false;
+            for (int i = 0; i < plan.ManualReviewItems.Count; i++)
+            {
+                ManualReviewItem item = plan.ManualReviewItems[i];
+                if (item.Category == ManualReviewCategory.MissingComponentTarget &&
+                    item.ObjectPath == "Root/Panel/Title")
+                {
+                    Assert.That(item.Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+                    found = true;
+                }
+            }
+
+            Assert.That(found, Is.True);
+        }
+
+        [Test]
+        public void BuildPlan_SkipsDuplicateLocalizersTargetingSameComponentKind()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Menu/Title", I2TermType.Text, "Title"));
+
+            PlannedComponentAction first = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Title",
+                TargetComponentKind.TmpText);
+            first.GameObjectFileId = 1002;
+            first.ComponentFileId = 5002;
+
+            PlannedComponentAction second = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Title",
+                TargetComponentKind.TmpText);
+            second.GameObjectFileId = 1002;
+            second.ComponentFileId = 5003;
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                null,
+                new List<PlannedComponentAction> { first, second });
+
+            Assert.That(plan.Components.Count, Is.EqualTo(2));
+            for (int i = 0; i < plan.Components.Count; i++)
+            {
+                Assert.That(plan.Components[i].Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            }
+
+            Assert.That(plan.Summary.ReviewActionRequiredCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void BuildPlan_SkipsAmbiguousTargetComponent()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Menu/Title", I2TermType.Text, "Title"));
+
+            PlannedComponentAction source = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Title",
+                TargetComponentKind.TmpText);
+            source.HasAmbiguousTarget = true;
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                null,
+                new List<PlannedComponentAction> { source });
+
+            Assert.That(plan.Components[0].Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(plan.Components[0].HasAmbiguousTarget, Is.True);
+            Assert.That(plan.Summary.ReviewActionRequiredCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void RecalculateSummary_ReflectsCurrentLists()
+        {
+            I2SourceModel model = SingleLanguageModel(Term("UI/Title", I2TermType.Text, "Title"));
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, new MigrationOptions());
+            Assert.That(plan.Summary.EntriesAdd, Is.EqualTo(1));
+
+            plan.Entries[0].Action = EntryActionKind.SkipExisting;
+            plan.ManualReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.DuplicateTerm,
+                ManualReviewSeverity.Warning,
+                "Assets/Synthetic/I2Languages.asset",
+                string.Empty,
+                "UI/Title",
+                "en",
+                string.Empty,
+                string.Empty,
+                "runtime review"));
+
+            MigrationPlanner.RecalculateSummary(plan);
+
+            Assert.That(plan.Summary.EntriesAdd, Is.EqualTo(0));
+            Assert.That(plan.Summary.EntriesSkipExisting, Is.EqualTo(1));
+            Assert.That(plan.Summary.ReviewWarningCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AreOptionsEquivalent_IgnoresReportOutputDirectory()
+        {
+            MigrationOptions left = new MigrationOptions();
+            MigrationOptions right = left.Clone();
+            right.ReportOutputDirectory = "Assets/OtherReports";
+
+            Assert.That(MigrationPlanner.AreOptionsEquivalent(left, right), Is.True);
+        }
+
+        [Test]
+        public void AreOptionsEquivalent_DetectsMeaningfulChanges()
+        {
+            MigrationOptions left = new MigrationOptions();
+
+            MigrationOptions tableChanged = left.Clone();
+            tableChanged.DefaultTableName = "Other";
+            Assert.That(MigrationPlanner.AreOptionsEquivalent(left, tableChanged), Is.False);
+
+            MigrationOptions rootsReordered = left.Clone();
+            rootsReordered.AssetSearchRoots = new List<string> { "Assets/One", "Assets/Two" };
+            MigrationOptions rootsOther = left.Clone();
+            rootsOther.AssetSearchRoots = new List<string> { "Assets/Two", "Assets/One" };
+            Assert.That(MigrationPlanner.AreOptionsEquivalent(rootsReordered, rootsOther), Is.False);
+
+            MigrationOptions overridesA = new MigrationOptions();
+            overridesA.LocaleCodeOverrides = new Dictionary<string, string> { { "zh-CN", "zh-Hans" } };
+            MigrationOptions overridesB = new MigrationOptions();
+            overridesB.LocaleCodeOverrides = new Dictionary<string, string> { { "ZH-cn", "zh-Hans" } };
+            Assert.That(MigrationPlanner.AreOptionsEquivalent(overridesA, overridesB), Is.True);
+        }
+
+        [Test]
         public void BuildPlan_NullModel_Throws()
         {
             Assert.Throws<ArgumentNullException>(delegate
@@ -723,6 +1051,9 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 Locales = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 Tables = new HashSet<string>(StringComparer.Ordinal);
                 Entries = new Dictionary<string, SnapshotEntry>(StringComparer.Ordinal);
+                StringEntryKeys = new HashSet<string>(StringComparer.Ordinal);
+                AssetEntryKeys = new HashSet<string>(StringComparer.Ordinal);
+                Comments = new Dictionary<string, string>(StringComparer.Ordinal);
             }
 
             public HashSet<string> Locales { get; private set; }
@@ -730,6 +1061,12 @@ namespace LocSuite.I2Migrator.Editor.Tests
             public HashSet<string> Tables { get; private set; }
 
             public Dictionary<string, SnapshotEntry> Entries { get; private set; }
+
+            public HashSet<string> StringEntryKeys { get; private set; }
+
+            public HashSet<string> AssetEntryKeys { get; private set; }
+
+            public Dictionary<string, string> Comments { get; private set; }
 
             public bool HasLocale(string localeCode)
             {
@@ -758,6 +1095,36 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
                 existingValue = null;
                 existingIsSmart = false;
+                return false;
+            }
+
+            public bool HasStringTableEntry(string tableName, string entryKey)
+            {
+                return tableName != null &&
+                       entryKey != null &&
+                       StringEntryKeys.Contains(tableName + "|" + entryKey);
+            }
+
+            public bool HasAssetTableEntry(string tableName, string entryKey)
+            {
+                return tableName != null &&
+                       entryKey != null &&
+                       AssetEntryKeys.Contains(tableName + "|" + entryKey);
+            }
+
+            public bool TryGetStringEntryComment(
+                string tableName,
+                string localeCode,
+                string entryKey,
+                out string existingComment)
+            {
+                string key = tableName + "|" + localeCode + "|" + entryKey;
+                if (Comments.TryGetValue(key, out existingComment))
+                {
+                    return true;
+                }
+
+                existingComment = null;
                 return false;
             }
         }

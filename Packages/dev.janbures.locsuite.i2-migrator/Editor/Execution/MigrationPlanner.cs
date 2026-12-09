@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using LocSuite.I2Migrator.Editor.Model;
 using LocSuite.I2Migrator.Editor.Parsing;
@@ -205,11 +206,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 OptionsSnapshot = effectiveOptions.Clone()
             };
 
-            string sourceId = string.IsNullOrEmpty(model.SourcePath) ? model.SourceName : model.SourcePath;
-            if (!string.IsNullOrEmpty(sourceId))
-            {
-                plan.Sources.Add(sourceId);
-            }
+            AddSources(model, plan);
 
             PlannedLocaleAction[] localeByIndex = BuildLocales(
                 model,
@@ -225,13 +222,150 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 localeByIndex,
                 plan);
 
-            BuildComponents(effectiveOptions, scannedComponents, plan);
+            BuildComponents(effectiveOptions, effectiveSnapshot, scannedComponents, plan);
             BuildCSharpUsages(csharpUsages, plan);
             AppendUpstreamReviewItems(upstreamReviewItems, plan);
 
             NormalizeReviewItems(plan.ManualReviewItems);
-            plan.Summary = ComputeSummary(plan);
+            RecalculateSummary(plan);
             return plan;
+        }
+
+        /// <summary>
+        /// Recomputes <see cref="MigrationPlan.Summary"/> from the current plan lists. Runtime
+        /// reviews and post-execution updates call this instead of rebuilding the plan.
+        /// </summary>
+        public static void RecalculateSummary(MigrationPlan plan)
+        {
+            if (plan == null)
+            {
+                throw new ArgumentNullException(nameof(plan));
+            }
+
+            plan.Summary = ComputeSummary(plan);
+        }
+
+        /// <summary>
+        /// Compares the settings that change which assets, entries, and components a plan writes.
+        /// <see cref="MigrationOptions.ReportOutputDirectory"/> is deliberately ignored because it
+        /// only chooses where a report is written; changing it must not invalidate a reviewed plan.
+        /// </summary>
+        public static bool AreOptionsEquivalent(MigrationOptions left, MigrationOptions right)
+        {
+            if (ReferenceEquals(left, right))
+            {
+                return true;
+            }
+
+            if (left == null || right == null)
+            {
+                return false;
+            }
+
+            if (!string.Equals(left.DefaultTableName, right.DefaultTableName, StringComparison.Ordinal) ||
+                left.SplitStrategy != right.SplitStrategy ||
+                !string.Equals(left.CustomTableRegex, right.CustomTableRegex, StringComparison.Ordinal) ||
+                !string.Equals(left.OutputDirectory, right.OutputDirectory, StringComparison.Ordinal) ||
+                left.ConvertParametersToSmartStrings != right.ConvertParametersToSmartStrings ||
+                left.PreserveExistingEntriesOnRerun != right.PreserveExistingEntriesOnRerun ||
+                left.RemoveI2ComponentsAfterMigration != right.RemoveI2ComponentsAfterMigration ||
+                left.IncludeDisabledLanguages != right.IncludeDisabledLanguages ||
+                left.ScanScenesAndPrefabs != right.ScanScenesAndPrefabs ||
+                left.ScanCSharpScripts != right.ScanCSharpScripts)
+            {
+                return false;
+            }
+
+            return AreOverridesEquivalent(left.LocaleCodeOverrides, right.LocaleCodeOverrides) &&
+                   AreSearchRootsEquivalent(left.AssetSearchRoots, right.AssetSearchRoots);
+        }
+
+        private static bool AreOverridesEquivalent(
+            Dictionary<string, string> left,
+            Dictionary<string, string> right)
+        {
+            int leftCount = left != null ? left.Count : 0;
+            int rightCount = right != null ? right.Count : 0;
+            if (leftCount != rightCount)
+            {
+                return false;
+            }
+
+            if (leftCount == 0)
+            {
+                return true;
+            }
+
+            foreach (KeyValuePair<string, string> pair in left)
+            {
+                string otherValue;
+                if (!right.TryGetValue(pair.Key, out otherValue))
+                {
+                    return false;
+                }
+
+                if (!string.Equals(
+                        (pair.Value ?? string.Empty).Trim(),
+                        (otherValue ?? string.Empty).Trim(),
+                        StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool AreSearchRootsEquivalent(List<string> left, List<string> right)
+        {
+            int leftCount = left != null ? left.Count : 0;
+            int rightCount = right != null ? right.Count : 0;
+            if (leftCount != rightCount)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < leftCount; i++)
+            {
+                if (!string.Equals(
+                        (left[i] ?? string.Empty).Trim(),
+                        (right[i] ?? string.Empty).Trim(),
+                        StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void AddSources(I2SourceModel model, MigrationPlan plan)
+        {
+            if (model.SourcePaths != null && model.SourcePaths.Count > 0)
+            {
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < model.SourcePaths.Count; i++)
+                {
+                    string path = model.SourcePaths[i];
+                    if (string.IsNullOrEmpty(path))
+                    {
+                        continue;
+                    }
+
+                    if (seen.Add(path))
+                    {
+                        plan.Sources.Add(path);
+                    }
+                }
+
+                return;
+            }
+
+            string sourceId = string.IsNullOrEmpty(model.SourcePath) ? model.SourceName : model.SourcePath;
+            if (!string.IsNullOrEmpty(sourceId))
+            {
+                plan.Sources.Add(sourceId);
+            }
         }
 
         private static PlannedLocaleAction[] BuildLocales(
@@ -358,6 +492,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
             List<I2TermEntry> terms = model.Terms ?? new List<I2TermEntry>();
             List<ManualReviewItem> warnings = new List<ManualReviewItem>();
+            Dictionary<EntrySlotKey, EntrySlotRecord> slots =
+                new Dictionary<EntrySlotKey, EntrySlotRecord>();
 
             for (int termIndex = 0; termIndex < terms.Count; termIndex++)
             {
@@ -407,8 +543,19 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         entry.Action = DecideEntryAction(snapshot, options, entry);
                     }
 
-                    plan.Entries.Add(entry);
                     plannedAny = true;
+
+                    EntrySlotKey slotKey = new EntrySlotKey(tableName, entryKey, entry.LocaleCode);
+                    EntrySlotRecord previous;
+                    if (slots.TryGetValue(slotKey, out previous))
+                    {
+                        AddDuplicateDestinationReview(model, plan, previous, term.Term ?? string.Empty, entry);
+                    }
+                    else
+                    {
+                        slots[slotKey] = new EntrySlotRecord(term.Term ?? string.Empty, entry);
+                        plan.Entries.Add(entry);
+                    }
 
                     PlannedTableAction table;
                     if (!tables.TryGetValue(tableName, out table))
@@ -502,6 +649,24 @@ namespace LocSuite.I2Migrator.Editor.Execution
             if (string.Equals(existingValue ?? string.Empty, entry.ConvertedValue ?? string.Empty, StringComparison.Ordinal) &&
                 existingIsSmart == entry.IsSmart)
             {
+                string existingComment;
+                snapshot.TryGetStringEntryComment(
+                    entry.TableName,
+                    entry.LocaleCode,
+                    entry.EntryKey,
+                    out existingComment);
+
+                if (!string.IsNullOrEmpty(entry.Description) &&
+                    !string.Equals(
+                        existingComment ?? string.Empty,
+                        entry.Description,
+                        StringComparison.Ordinal))
+                {
+                    return options.PreserveExistingEntriesOnRerun
+                        ? EntryActionKind.SkipExisting
+                        : EntryActionKind.Update;
+                }
+
                 return EntryActionKind.Unchanged;
             }
 
@@ -510,8 +675,41 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 : EntryActionKind.Update;
         }
 
+        private static void AddDuplicateDestinationReview(
+            I2SourceModel model,
+            MigrationPlan plan,
+            EntrySlotRecord previous,
+            string incomingSourceTerm,
+            PlannedEntryAction incoming)
+        {
+            bool differs =
+                !string.Equals(
+                    previous.Entry.ConvertedValue ?? string.Empty,
+                    incoming.ConvertedValue ?? string.Empty,
+                    StringComparison.Ordinal) ||
+                previous.Entry.IsSmart != incoming.IsSmart ||
+                !string.Equals(
+                    previous.Entry.Description ?? string.Empty,
+                    incoming.Description ?? string.Empty,
+                    StringComparison.Ordinal);
+
+            plan.ManualReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.DuplicateTerm,
+                differs ? ManualReviewSeverity.ActionRequired : ManualReviewSeverity.Warning,
+                model.SourcePath ?? string.Empty,
+                string.Empty,
+                incoming.EntryKey,
+                incoming.LocaleCode,
+                previous.Entry.OriginalValue,
+                "Rename or remove one of the I2 terms that resolve to this table entry, then rebuild the plan.",
+                "I2 terms '" + previous.SourceTerm + "' and '" + incomingSourceTerm + "' both map to " +
+                "table '" + incoming.TableName + "', key '" + incoming.EntryKey + "', locale '" +
+                incoming.LocaleCode + "'. The first term was kept."));
+        }
+
         private static void BuildComponents(
             MigrationOptions options,
+            IExistingLocalizationSnapshot snapshot,
             IReadOnlyList<PlannedComponentAction> scannedComponents,
             MigrationPlan plan)
         {
@@ -521,6 +719,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             List<ManualReviewItem> warnings = new List<ManualReviewItem>();
+            List<ComponentCandidate> migratable = new List<ComponentCandidate>();
+
             for (int i = 0; i < scannedComponents.Count; i++)
             {
                 PlannedComponentAction source = scannedComponents[i];
@@ -556,19 +756,75 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     continue;
                 }
 
-                bool alreadyMigrated = component.HasExistingLocalizer &&
-                                       string.Equals(component.ExistingLocalizerTable, tableName, StringComparison.Ordinal) &&
-                                       string.Equals(component.ExistingLocalizerKey, entryKey, StringComparison.Ordinal) &&
-                                       component.ExistingListenerCount > 0;
+                if (component.HasAmbiguousTarget)
+                {
+                    component.Action = ComponentActionKind.SkipManualReview;
+                    component.Notes = AppendNote(
+                        component.Notes,
+                        "More than one compatible target component sits on this GameObject, so the target is ambiguous.");
+                    plan.ManualReviewItems.Add(new ManualReviewItem(
+                        ManualReviewCategory.MissingComponentTarget,
+                        ManualReviewSeverity.ActionRequired,
+                        component.AssetPath,
+                        component.HierarchyPath,
+                        component.PrimaryTerm,
+                        string.Empty,
+                        component.TargetComponentType.ToString(),
+                        "Keep exactly one compatible target component on this GameObject, then rebuild the plan.",
+                        "The migrator cannot choose between multiple TMP_Text, UI.Text, UI.Image, or " +
+                        "SpriteRenderer siblings, so the I2 component is skipped."));
+                    plan.Components.Add(component);
+                    continue;
+                }
 
-                if (alreadyMigrated)
+                if (!IsDestinationResolved(snapshot, plan, component, tableName, entryKey))
+                {
+                    component.Action = ComponentActionKind.SkipManualReview;
+                    component.Notes = AppendNote(
+                        component.Notes,
+                        "The destination table entry is missing, so the I2 component stays untouched for now.");
+                    plan.ManualReviewItems.Add(new ManualReviewItem(
+                        ManualReviewCategory.MissingComponentTarget,
+                        ManualReviewSeverity.ActionRequired,
+                        component.AssetPath,
+                        component.HierarchyPath,
+                        component.PrimaryTerm,
+                        string.Empty,
+                        component.TargetTableName + "/" + component.TargetEntryKey,
+                        "Add the missing table entry before migrating, then rebuild the plan.",
+                        component.TargetLocalizerType == LocalizerComponentKind.LocalizeSpriteEvent
+                            ? "No asset table entry matches '" + component.TargetTableName + "/" +
+                              component.TargetEntryKey + "'. Sprite terms are not migrated automatically, " +
+                              "so the I2 component cannot be replaced safely."
+                            : "No string table entry or source term matches '" + component.TargetTableName +
+                              "/" + component.TargetEntryKey + "', so the new localizer would point at an empty entry."));
+                    plan.Components.Add(component);
+                    continue;
+                }
+
+                bool wiredToTarget = component.HasExistingLocalizer &&
+                                     component.ExistingLocalizerType == component.TargetLocalizerType &&
+                                     string.Equals(component.ExistingLocalizerTable, tableName, StringComparison.Ordinal) &&
+                                     string.Equals(component.ExistingLocalizerKey, entryKey, StringComparison.Ordinal);
+
+                if (wiredToTarget &&
+                    component.ExistingListenerMatchesTarget &&
+                    !options.RemoveI2ComponentsAfterMigration)
                 {
                     component.Action = ComponentActionKind.AlreadyMigrated;
                     component.Notes = AppendNote(
                         component.Notes,
-                        "An existing localizer already points at '" + tableName + "/" + entryKey +
-                        "' with " + component.ExistingListenerCount.ToString(CultureInfo.InvariantCulture) +
-                        " listener(s).");
+                        "The existing " + DescribeLocalizerKind(component.ExistingLocalizerType) +
+                        " already points at '" + tableName + "/" + entryKey +
+                        "' and has a listener that targets this component.");
+                }
+                else if (wiredToTarget && options.RemoveI2ComponentsAfterMigration)
+                {
+                    component.Action = ComponentActionKind.Migrate;
+                    component.Notes = AppendNote(
+                        component.Notes,
+                        "The localizer is already wired to '" + tableName + "/" + entryKey +
+                        "'. This pass keeps that wired localizer and removes the remaining I2 component.");
                 }
                 else
                 {
@@ -577,7 +833,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     {
                         component.Notes = AppendNote(
                             component.Notes,
-                            "An existing localizer points at '" + component.ExistingLocalizerTable + "/" +
+                            "An existing " + DescribeLocalizerKind(component.ExistingLocalizerType) +
+                            " points at '" + component.ExistingLocalizerTable + "/" +
                             component.ExistingLocalizerKey + "' with " +
                             component.ExistingListenerCount.ToString(CultureInfo.InvariantCulture) +
                             " listener(s); it will be rewired to '" + tableName + "/" + entryKey + "'.");
@@ -585,10 +842,151 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 }
 
                 plan.Components.Add(component);
+                if (component.Action == ComponentActionKind.Migrate)
+                {
+                    migratable.Add(new ComponentCandidate(BuildComponentKey(component), component));
+                }
             }
+
+            MarkComponentCollisions(plan, migratable);
 
             plan.ManualReviewItems.AddRange(warnings);
             plan.Components.Sort(CompareComponents);
+        }
+
+        private static bool IsDestinationResolved(
+            IExistingLocalizationSnapshot snapshot,
+            MigrationPlan plan,
+            PlannedComponentAction component,
+            string tableName,
+            string entryKey)
+        {
+            if (component.TargetLocalizerType == LocalizerComponentKind.LocalizeSpriteEvent)
+            {
+                return snapshot.HasAssetTableEntry(tableName, entryKey);
+            }
+
+            return HasPlannedStringEntry(plan, tableName, entryKey) ||
+                   snapshot.HasStringTableEntry(tableName, entryKey);
+        }
+
+        private static bool HasPlannedStringEntry(MigrationPlan plan, string tableName, string entryKey)
+        {
+            for (int i = 0; i < plan.Entries.Count; i++)
+            {
+                PlannedEntryAction entry = plan.Entries[i];
+                if (entry.Action == EntryActionKind.SkipUnsupportedType)
+                {
+                    continue;
+                }
+
+                if (string.Equals(entry.TableName, tableName, StringComparison.Ordinal) &&
+                    string.Equals(entry.EntryKey, entryKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string BuildComponentKey(PlannedComponentAction component)
+        {
+            string objectKey;
+            if (component.GameObjectFileId != 0)
+            {
+                objectKey = "go:" + component.GameObjectFileId.ToString(CultureInfo.InvariantCulture);
+            }
+            else if (!string.IsNullOrEmpty(component.HierarchyIndexPath))
+            {
+                objectKey = "idx:" + component.HierarchyIndexPath;
+            }
+            else
+            {
+                objectKey = component.HierarchyPath ?? string.Empty;
+            }
+
+            return (component.AssetPath ?? string.Empty) + "|" + objectKey + "|" +
+                   component.TargetLocalizerType.ToString();
+        }
+
+        private static void MarkComponentCollisions(MigrationPlan plan, List<ComponentCandidate> migratable)
+        {
+            if (migratable.Count < 2)
+            {
+                return;
+            }
+
+            Dictionary<string, List<PlannedComponentAction>> byKey =
+                new Dictionary<string, List<PlannedComponentAction>>(StringComparer.Ordinal);
+            List<string> order = new List<string>();
+            for (int i = 0; i < migratable.Count; i++)
+            {
+                string key = migratable[i].Key;
+                List<PlannedComponentAction> group;
+                if (!byKey.TryGetValue(key, out group))
+                {
+                    group = new List<PlannedComponentAction>();
+                    byKey[key] = group;
+                    order.Add(key);
+                }
+
+                group.Add(migratable[i].Component);
+            }
+
+            for (int i = 0; i < order.Count; i++)
+            {
+                List<PlannedComponentAction> group = byKey[order[i]];
+                if (group.Count < 2)
+                {
+                    continue;
+                }
+
+                StringBuilder skippedIds = new StringBuilder();
+                for (int j = 0; j < group.Count; j++)
+                {
+                    PlannedComponentAction component = group[j];
+                    component.Action = ComponentActionKind.SkipManualReview;
+                    component.Notes = AppendNote(
+                        component.Notes,
+                        "Another I2 Localize component on this GameObject targets the same " +
+                        DescribeLocalizerKind(component.TargetLocalizerType) +
+                        " type, so both are skipped instead of guessing.");
+                    if (j > 0)
+                    {
+                        skippedIds.Append(", ");
+                    }
+
+                    skippedIds.Append(component.ComponentFileId.ToString(CultureInfo.InvariantCulture));
+                }
+
+                PlannedComponentAction first = group[0];
+                plan.ManualReviewItems.Add(new ManualReviewItem(
+                    ManualReviewCategory.MissingComponentTarget,
+                    ManualReviewSeverity.ActionRequired,
+                    first.AssetPath,
+                    first.HierarchyPath,
+                    first.PrimaryTerm,
+                    string.Empty,
+                    group.Count.ToString(CultureInfo.InvariantCulture),
+                    "Keep one I2 Localize component per target component on this GameObject, then rebuild the plan.",
+                    "Multiple I2 Localize components on this GameObject would create duplicate " +
+                    DescribeLocalizerKind(first.TargetLocalizerType) + " localizers. Skipped component IDs: " +
+                    skippedIds.ToString() + "."));
+            }
+        }
+
+        private static string DescribeLocalizerKind(LocalizerComponentKind kind)
+        {
+            switch (kind)
+            {
+                case LocalizerComponentKind.LocalizeStringEvent:
+                    return "LocalizeStringEvent";
+                case LocalizerComponentKind.LocalizeSpriteEvent:
+                    return "LocalizeSpriteEvent";
+                default:
+                    return "localizer";
+            }
         }
 
         private static PlannedComponentAction CloneComponent(PlannedComponentAction source)
@@ -599,6 +997,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 AssetKind = source.AssetKind ?? string.Empty,
                 HierarchyPath = source.HierarchyPath ?? string.Empty,
                 ComponentFileId = source.ComponentFileId,
+                GameObjectFileId = source.GameObjectFileId,
+                HierarchyIndexPath = source.HierarchyIndexPath ?? string.Empty,
                 TargetComponentFileId = source.TargetComponentFileId,
                 PrimaryTerm = source.PrimaryTerm ?? string.Empty,
                 SecondaryTerm = source.SecondaryTerm ?? string.Empty,
@@ -606,10 +1006,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 TargetEntryKey = source.TargetEntryKey ?? string.Empty,
                 TargetComponentType = source.TargetComponentType,
                 TargetLocalizerType = source.TargetLocalizerType,
+                HasAmbiguousTarget = source.HasAmbiguousTarget,
                 HasCallback = source.HasCallback,
                 ScanSource = source.ScanSource,
                 Action = source.Action,
                 HasExistingLocalizer = source.HasExistingLocalizer,
+                ExistingLocalizerType = source.ExistingLocalizerType,
+                ExistingListenerMatchesTarget = source.ExistingListenerMatchesTarget,
                 ExistingLocalizerTable = source.ExistingLocalizerTable ?? string.Empty,
                 ExistingLocalizerKey = source.ExistingLocalizerKey ?? string.Empty,
                 ExistingListenerCount = source.ExistingListenerCount,
@@ -933,8 +1336,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
         }
 
         private static int CompareReviewItems(ManualReviewItem left, ManualReviewItem right)
-        {
-            int compare = left.Category.CompareTo(right.Category);
+        {            int compare = left.Category.CompareTo(right.Category);
             if (compare != 0)
             {
                 return compare;
@@ -977,6 +1379,73 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             return string.CompareOrdinal(left.Details, right.Details);
+        }
+
+        private sealed class EntrySlotKey : IEquatable<EntrySlotKey>
+        {
+            public EntrySlotKey(string tableName, string entryKey, string localeCode)
+            {
+                TableName = tableName ?? string.Empty;
+                EntryKey = entryKey ?? string.Empty;
+                LocaleCode = localeCode ?? string.Empty;
+            }
+
+            public string TableName { get; private set; }
+
+            public string EntryKey { get; private set; }
+
+            public string LocaleCode { get; private set; }
+
+            public bool Equals(EntrySlotKey other)
+            {
+                if (ReferenceEquals(other, null))
+                {
+                    return false;
+                }
+
+                return string.Equals(TableName, other.TableName, StringComparison.Ordinal) &&
+                       string.Equals(EntryKey, other.EntryKey, StringComparison.Ordinal) &&
+                       string.Equals(LocaleCode, other.LocaleCode, StringComparison.OrdinalIgnoreCase);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return Equals(obj as EntrySlotKey);
+            }
+
+            public override int GetHashCode()
+            {
+                int hash = StringComparer.Ordinal.GetHashCode(TableName);
+                hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(EntryKey);
+                hash = (hash * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(LocaleCode);
+                return hash;
+            }
+        }
+
+        private sealed class EntrySlotRecord
+        {
+            public EntrySlotRecord(string sourceTerm, PlannedEntryAction entry)
+            {
+                SourceTerm = sourceTerm ?? string.Empty;
+                Entry = entry;
+            }
+
+            public string SourceTerm { get; private set; }
+
+            public PlannedEntryAction Entry { get; private set; }
+        }
+
+        private sealed class ComponentCandidate
+        {
+            public ComponentCandidate(string key, PlannedComponentAction component)
+            {
+                Key = key ?? string.Empty;
+                Component = component;
+            }
+
+            public string Key { get; private set; }
+
+            public PlannedComponentAction Component { get; private set; }
         }
     }
 }

@@ -202,6 +202,66 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Scan_DetectsMultilineLocalizationManagerCall()
+        {
+            const string source =
+                "public class Probe\n" +
+                "{\n" +
+                "    public void Run()\n" +
+                "    {\n" +
+                "        string title = LocalizationManager\n" +
+                "            .GetTranslation(\"UI/Menu/Title\");\n" +
+                "    }\n" +
+                "}\n";
+
+            CSharpUsageScanResult result = CSharpUsageScanner.Scan(source, "Assets/Probe.cs");
+
+            Assert.That(result.Usages.Count, Is.EqualTo(1));
+            Assert.That(result.Usages[0].Symbol, Is.EqualTo("LocalizationManager.GetTranslation"));
+            Assert.That(result.Usages[0].LineNumber, Is.EqualTo(5));
+            Assert.That(result.Usages[0].LineSnippet, Does.Contain("LocalizationManager"));
+            Assert.That(result.ManualReviewItems[0].ObjectPath, Is.EqualTo("Line 5"));
+        }
+
+        [Test]
+        public void Scan_DetectsUsingDirectiveSplitAcrossLines()
+        {
+            const string source =
+                "using\n" +
+                "    I2.Loc;\n" +
+                "public class Probe { LocalizedString value; }\n";
+
+            CSharpUsageScanResult result = CSharpUsageScanner.Scan(source, "Assets/Probe.cs");
+
+            Assert.That(result.Usages.Count, Is.EqualTo(2));
+            Assert.That(result.Usages[0].Symbol, Is.EqualTo("using I2.Loc"));
+            Assert.That(result.Usages[0].LineNumber, Is.EqualTo(1));
+            Assert.That(result.Usages[1].Symbol, Is.EqualTo("LocalizedString"));
+            Assert.That(result.Usages[1].LineNumber, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void Scan_MultilineMatchDoesNotShiftLaterLineNumbers()
+        {
+            const string source =
+                "class Probe\n" +
+                "{\n" +
+                "    void Run(ScriptLocalization\n" +
+                "        .Menu value) { }\n" +
+                "    void Other() { I2.Loc.Localize localize = null; }\n" +
+                "}\n";
+
+            CSharpUsageScanResult result = CSharpUsageScanner.Scan(source, "Assets/Probe.cs");
+
+            Assert.That(result.Usages.Count, Is.EqualTo(2));
+            Assert.That(result.Usages[0].Symbol, Is.EqualTo("ScriptLocalization.Menu"));
+            Assert.That(result.Usages[0].LineNumber, Is.EqualTo(3));
+            Assert.That(result.Usages[1].Symbol, Is.EqualTo("I2.Loc.Localize"));
+            Assert.That(result.Usages[1].LineNumber, Is.EqualTo(5));
+            Assert.That(result.Warnings, Is.Empty);
+        }
+
+        [Test]
         public void Scan_EmptySource_ReturnsEmptyResult()
         {
             CSharpUsageScanResult result = CSharpUsageScanner.Scan(string.Empty, "Assets/Empty.cs");

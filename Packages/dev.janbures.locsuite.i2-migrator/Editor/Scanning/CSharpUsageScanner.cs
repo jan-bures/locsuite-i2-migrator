@@ -18,6 +18,9 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
         /// <summary>One review item per detected call site.</summary>
         public List<ManualReviewItem> ManualReviewItems { get; set; } = new List<ManualReviewItem>();
+
+        /// <summary>Deterministic, human-readable scanner warnings.</summary>
+        public List<string> Warnings { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -73,80 +76,68 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
             string stripped = StripNonCode(sourceText);
             string[] originalLines = SplitLines(sourceText);
-            string[] strippedLines = SplitLines(stripped);
+            int[] lineStarts = BuildLineStarts(stripped);
 
             bool hasI2Namespace = UsingI2LocPattern.IsMatch(stripped) ||
                                   stripped.IndexOf("I2.Loc.", StringComparison.Ordinal) >= 0;
 
             List<UsageCandidate> candidates = new List<UsageCandidate>();
-            for (int lineIndex = 0; lineIndex < strippedLines.Length; lineIndex++)
+
+            CollectMatches(
+                candidates,
+                UsingI2LocPattern,
+                stripped,
+                lineStarts,
+                originalLines,
+                "using I2.Loc",
+                "Remove the I2 namespace import and use UnityEngine.Localization types.");
+
+            CollectMemberMatches(
+                candidates,
+                LocalizationManagerPattern,
+                stripped,
+                lineStarts,
+                originalLines,
+                "LocalizationManager.",
+                "Replace the LocalizationManager call with a LocalizedString reference or a StringTable lookup.");
+
+            CollectMatches(
+                candidates,
+                I2LocalizePattern,
+                stripped,
+                lineStarts,
+                originalLines,
+                "I2.Loc.Localize",
+                "Replace the I2 Loc.Localize component with LocalizeStringEvent or LocalizeSpriteEvent.");
+
+            CollectMemberMatches(
+                candidates,
+                ScriptLocalizationPattern,
+                stripped,
+                lineStarts,
+                originalLines,
+                "ScriptLocalization.",
+                "Replace the generated ScriptLocalization access with a LocalizedString reference to the matching table entry.");
+
+            CollectMatches(
+                candidates,
+                SetTermPattern,
+                stripped,
+                lineStarts,
+                originalLines,
+                "SetTerm(",
+                "Assign LocalizedString.TableReference and TableEntryReference instead of calling SetTerm.");
+
+            if (hasI2Namespace)
             {
-                string line = strippedLines[lineIndex];
-                if (line.Length == 0)
-                {
-                    continue;
-                }
-
-                string snippet = lineIndex < originalLines.Length
-                    ? BuildSnippet(originalLines[lineIndex])
-                    : string.Empty;
-
                 CollectMatches(
                     candidates,
-                    UsingI2LocPattern,
-                    line,
-                    lineIndex,
-                    "using I2.Loc",
-                    "Remove the I2 namespace import and use UnityEngine.Localization types.",
-                    snippet);
-
-                CollectMemberMatches(
-                    candidates,
-                    LocalizationManagerPattern,
-                    line,
-                    lineIndex,
-                    "LocalizationManager.",
-                    "Replace the LocalizationManager call with a LocalizedString reference or a StringTable lookup.",
-                    snippet);
-
-                CollectMatches(
-                    candidates,
-                    I2LocalizePattern,
-                    line,
-                    lineIndex,
-                    "I2.Loc.Localize",
-                    "Replace the I2 Loc.Localize component with LocalizeStringEvent or LocalizeSpriteEvent.",
-                    snippet);
-
-                CollectMemberMatches(
-                    candidates,
-                    ScriptLocalizationPattern,
-                    line,
-                    lineIndex,
-                    "ScriptLocalization.",
-                    "Replace the generated ScriptLocalization access with a LocalizedString reference to the matching table entry.",
-                    snippet);
-
-                CollectMatches(
-                    candidates,
-                    SetTermPattern,
-                    line,
-                    lineIndex,
-                    "SetTerm(",
-                    "Assign LocalizedString.TableReference and TableEntryReference instead of calling SetTerm.",
-                    snippet);
-
-                if (hasI2Namespace)
-                {
-                    CollectMatches(
-                        candidates,
-                        LocalizedStringPattern,
-                        line,
-                        lineIndex,
-                        "LocalizedString",
-                        "Replace the I2 LocalizedString field with UnityEngine.Localization.LocalizedString.",
-                        snippet);
-                }
+                    LocalizedStringPattern,
+                    stripped,
+                    lineStarts,
+                    originalLines,
+                    "LocalizedString",
+                    "Replace the I2 LocalizedString field with UnityEngine.Localization.LocalizedString.");
             }
 
             candidates.Sort(CompareCandidates);
@@ -197,47 +188,97 @@ namespace LocSuite.I2Migrator.Editor.Scanning
         private static void CollectMatches(
             List<UsageCandidate> candidates,
             Regex pattern,
-            string line,
-            int lineIndex,
+            string text,
+            int[] lineStarts,
+            string[] originalLines,
             string symbol,
-            string suggestion,
-            string snippet)
+            string suggestion)
         {
-            MatchCollection matches = pattern.Matches(line);
+            MatchCollection matches = pattern.Matches(text);
             for (int i = 0; i < matches.Count; i++)
             {
-                candidates.Add(new UsageCandidate
-                {
-                    LineNumber = lineIndex + 1,
-                    Symbol = symbol,
-                    Suggestion = suggestion,
-                    Snippet = snippet,
-                    Column = matches[i].Index
-                });
+                candidates.Add(CreateCandidate(
+                    matches[i],
+                    lineStarts,
+                    originalLines,
+                    symbol,
+                    suggestion));
             }
         }
 
         private static void CollectMemberMatches(
             List<UsageCandidate> candidates,
             Regex pattern,
-            string line,
-            int lineIndex,
+            string text,
+            int[] lineStarts,
+            string[] originalLines,
             string symbolPrefix,
-            string suggestion,
-            string snippet)
+            string suggestion)
         {
-            MatchCollection matches = pattern.Matches(line);
+            MatchCollection matches = pattern.Matches(text);
             for (int i = 0; i < matches.Count; i++)
             {
-                candidates.Add(new UsageCandidate
-                {
-                    LineNumber = lineIndex + 1,
-                    Symbol = symbolPrefix + matches[i].Groups[1].Value,
-                    Suggestion = suggestion,
-                    Snippet = snippet,
-                    Column = matches[i].Index
-                });
+                candidates.Add(CreateCandidate(
+                    matches[i],
+                    lineStarts,
+                    originalLines,
+                    symbolPrefix + matches[i].Groups[1].Value,
+                    suggestion));
             }
+        }
+
+        private static UsageCandidate CreateCandidate(
+            Match match,
+            int[] lineStarts,
+            string[] originalLines,
+            string symbol,
+            string suggestion)
+        {
+            int lineIndex = FindLineIndex(lineStarts, match.Index);
+            string snippet = lineIndex >= 0 && lineIndex < originalLines.Length
+                ? BuildSnippet(originalLines[lineIndex])
+                : string.Empty;
+
+            return new UsageCandidate
+            {
+                LineNumber = lineIndex + 1,
+                Symbol = symbol,
+                Suggestion = suggestion,
+                Snippet = snippet,
+                Column = lineIndex >= 0 && lineIndex < lineStarts.Length
+                    ? match.Index - lineStarts[lineIndex]
+                    : 0
+            };
+        }
+
+        private static int[] BuildLineStarts(string text)
+        {
+            List<int> starts = new List<int> { 0 };
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    starts.Add(i + 1);
+                }
+            }
+
+            return starts.ToArray();
+        }
+
+        private static int FindLineIndex(int[] lineStarts, int offset)
+        {
+            if (lineStarts == null || lineStarts.Length == 0)
+            {
+                return 0;
+            }
+
+            int index = Array.BinarySearch(lineStarts, offset);
+            if (index < 0)
+            {
+                index = ~index - 1;
+            }
+
+            return index < 0 ? 0 : index;
         }
 
         private static int CompareCandidates(UsageCandidate left, UsageCandidate right)

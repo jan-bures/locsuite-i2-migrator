@@ -165,6 +165,15 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>Unity <c>fileID</c> of the I2 <c>Localize</c> component.</summary>
         public long ComponentFileId { get; set; }
 
+        /// <summary>Unity <c>fileID</c> of the GameObject that owns the I2 component.</summary>
+        public long GameObjectFileId { get; set; }
+
+        /// <summary>
+        /// Structural sibling-index path from the asset root, for example <c>"0/2/1"</c>. Unlike
+        /// <see cref="HierarchyPath"/>, it stays unique when GameObjects share a name.
+        /// </summary>
+        public string HierarchyIndexPath { get; set; } = string.Empty;
+
         /// <summary>Unity <c>fileID</c> of the component that receives the localized value.</summary>
         public long TargetComponentFileId { get; set; }
 
@@ -185,6 +194,21 @@ namespace LocSuite.I2Migrator.Editor.Model
 
         /// <summary>Unity Localization component that replaces the I2 component.</summary>
         public LocalizerComponentKind TargetLocalizerType { get; set; }
+
+        /// <summary>
+        /// True when more than one compatible target component sits on the same GameObject, so
+        /// the planner cannot know which sibling should receive the localized value.
+        /// </summary>
+        public bool HasAmbiguousTarget { get; set; }
+
+        /// <summary>Kind of the Unity Localization component already present on the object.</summary>
+        public LocalizerComponentKind ExistingLocalizerType { get; set; }
+
+        /// <summary>
+        /// True when an existing localizer listener both calls the matching set method
+        /// (<c>set_text</c> or <c>set_sprite</c>) and targets <see cref="TargetComponentFileId"/>.
+        /// </summary>
+        public bool ExistingListenerMatchesTarget { get; set; }
 
         /// <summary>True when the I2 <c>LocalizeCallBack</c> UnityEvent has persistent listeners.</summary>
         public bool HasCallback { get; set; }
@@ -370,6 +394,26 @@ namespace LocSuite.I2Migrator.Editor.Model
             string entryKey,
             out string existingValue,
             out bool existingIsSmart);
+
+        /// <summary>
+        /// True when a string table entry with the given key exists for at least one locale.
+        /// </summary>
+        bool HasStringTableEntry(string tableName, string entryKey);
+
+        /// <summary>
+        /// True when an asset table entry with the given key exists for at least one locale.
+        /// </summary>
+        bool HasAssetTableEntry(string tableName, string entryKey);
+
+        /// <summary>
+        /// Looks up the comment stored on an existing string table entry. Returns <c>false</c>
+        /// when the entry does not exist or the project tracks no comments.
+        /// </summary>
+        bool TryGetStringEntryComment(
+            string tableName,
+            string localeCode,
+            string entryKey,
+            out string existingComment);
     }
 
     /// <summary>
@@ -396,6 +440,26 @@ namespace LocSuite.I2Migrator.Editor.Model
         {
             existingValue = null;
             existingIsSmart = false;
+            return false;
+        }
+
+        public bool HasStringTableEntry(string tableName, string entryKey)
+        {
+            return false;
+        }
+
+        public bool HasAssetTableEntry(string tableName, string entryKey)
+        {
+            return false;
+        }
+
+        public bool TryGetStringEntryComment(
+            string tableName,
+            string localeCode,
+            string entryKey,
+            out string existingComment)
+        {
+            existingComment = null;
             return false;
         }
     }
