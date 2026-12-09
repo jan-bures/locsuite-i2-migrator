@@ -22,12 +22,12 @@
 
 I2 Localization has not been updated since September 2024, and its Google Sheets sync is broken. Moving an existing project to Unity's official Localization package by hand means converting hundreds of terms, language codes, parameter syntax, and every `Localize` component in your scenes and prefabs — slow and easy to get wrong.
 
-**LocSuite I2 Migrator handles the migration for you.** In the Editor window, it reads your I2 sources, shows a read-only preview of every planned change, and only writes assets after you click **Apply Reviewed Plan** on that exact preview. In headless CLI mode (`--mode dry-run` / `--mode execute`), it previews first, logs the summary and manual review items, optionally writes pre-write reports, and can abort before writing via `--fail-on-review` when action-required items remain.
+**LocSuite I2 Migrator handles the migration for you.** In the Editor window, it reads your I2 sources, shows a read-only preview of every planned change, and only writes assets after you click **Apply migration** on that exact preview. In headless CLI mode (`--mode dry-run` / `--mode execute`), it previews first, logs the summary and manual review items, optionally writes pre-write reports, and can abort before writing via `--fail-on-review` when action-required items remain.
 
 **How it works**
 
 - Add your I2 `LanguageSource` assets, scenes, prefabs, or CSV/TSV exports.
-- **Editor window:** Run the read-only dry-run preview to inspect a deterministic diff of every locale, string table, entry, and component rewrite plus the manual review list, then click **Apply Reviewed Plan** to execute that exact reviewed plan (any source or option edit marks the preview stale).
+- **Editor window:** Run the read-only dry-run preview to inspect a deterministic diff of every locale, string table, entry, and component rewrite plus the manual review list, then click **Apply migration** to execute that exact reviewed plan (any source, scanned asset, destination asset, or option edit marks the preview stale).
 - **Headless CLI:** Run `--mode dry-run` to inspect/export the preview without writing, or `--mode execute` to preview, log review items, export optional pre-write reports, check `--fail-on-review`, and apply that plan in one invocation.
 - Export `migration-report.json` / `migration-report.md` for your records or CI.
 

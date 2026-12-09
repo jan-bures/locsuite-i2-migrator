@@ -51,21 +51,21 @@ Below the source list, set your migration options:
 
 ![Preview step](media/editor-window-preview.png)
 
-Click **Run Dry-Run Preview**. The preview is strictly read-only: it shows exactly what would be created, updated, or skipped — locales, tables, entries, and component rewrites — plus the manual review list. Nothing in your project changes.
+Click **Preview migration** from Source (or **Run dry-run preview** inside Preview). The preview is strictly read-only: it shows exactly what would be created, updated, or skipped — locales, tables, entries, and component rewrites — plus the manual review list. Nothing in your project changes.
 
-Changing a source or any migration option marks the preview **stale**; you must re-run the dry run before migrating so the applied plan always matches what you reviewed.
+Changing a source, scanned scene/prefab, destination asset, or migration option marks the preview **stale**; you must re-run the dry run before migrating so the applied plan always matches what you reviewed.
 
 ### 3. Migrate
 
 ![Migrate step](media/editor-window-migrate.png)
 
-Review the preview, then click **Apply Reviewed Plan**. The migrator executes the *exact* plan you just reviewed — it never replans behind your back. If the preview is stale, the button refuses to run until you preview again.
+Click **Continue to migration**, review the summary, and click **Apply migration**. The migrator executes the *exact* plan you just reviewed — it never replans behind your back. If the preview is stale, the button refuses to run until you preview again.
 
 ### 4. Report
 
 ![Report step](media/editor-window-report.png)
 
-The Report step summarizes the result and lists every manual review item. Click **Export Reports** to write `migration-report.json` and `migration-report.md` to the report folder, or **Reveal Report Folder** to open it in your file browser.
+The Report step summarizes the result and lists every manual review item. Click **Export reports** to write `migration-report.json` and `migration-report.md` to the report folder, or **Reveal report folder** to open it in your file browser.
 
 ## Headless batchmode CLI
 
