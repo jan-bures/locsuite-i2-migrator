@@ -77,7 +77,7 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 
 ### B3. Repository publication gates
 
-- [ ] Approve merge of `feat/m4-release-prep` to `main`
+- [ ] Approve merge of `locsuite/phase-1-migrator` to `main`
 - [ ] Push commits and tag **`v1.0.0`** to `jan-bures/locsuite-i2-migrator`
 - [ ] Publish the **GitHub Release** for v1.0.0
 - [ ] Switch repo visibility from **private to public** if ready (required for the public UPM Git URL install path)
