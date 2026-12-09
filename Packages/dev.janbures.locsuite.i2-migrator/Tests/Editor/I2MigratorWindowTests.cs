@@ -503,16 +503,21 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(window.IsPreviewCurrent(), Is.True);
             Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
 
+            string beforePrefabYaml = File.ReadAllText(FullPath(prefabPath));
             GameObject prefabContents = PrefabUtility.LoadPrefabContents(prefabPath);
             try
             {
-                prefabContents.name = "ScannedObjectSavedAfterPreview";
+                GameObject addedChild = new GameObject("SavedAfterPreview");
+                addedChild.transform.SetParent(prefabContents.transform, false);
                 PrefabUtility.SaveAsPrefabAsset(prefabContents, prefabPath);
             }
             finally
             {
                 PrefabUtility.UnloadPrefabContents(prefabContents);
             }
+
+            Assert.That(File.ReadAllText(FullPath(prefabPath)), Is.Not.EqualTo(beforePrefabYaml),
+                "Saving the edited prefab must change its serialized contents on disk.");
 
             window.RefreshWorkflowStateForTests();
             Assert.That(window.IsPreviewCurrent(), Is.False, "Saving a scanned prefab after preview must invalidate the reviewed plan.");
