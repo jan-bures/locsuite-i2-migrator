@@ -116,7 +116,9 @@ jobs:
               ;;
           esac
 
-          matrix=$(printf '%s\n' "${entries[@]}" | jq -R -s '
+          # -c keeps the JSON on ONE line: $GITHUB_OUTPUT is line-based, so
+          # pretty-printed multi-line JSON would corrupt the matrix output.
+          matrix=$(printf '%s\n' "${entries[@]}" | jq -c -R -s '
             split("\n") | map(select(length > 0)) |
             map(split("|") | {version: .[0], preview: (.[1] == "true")}) |
             {include: .}')
@@ -135,7 +137,9 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      CI_PROJECT_DIR: ${{ github.workspace }}/.ci-project
+      # Visible (non-dot) dir: actions/upload-artifact@v4 silently excludes
+      # hidden paths, so artifacts must live under ci-project/.
+      CI_PROJECT_DIR: ${{ github.workspace }}/ci-project
       CI_ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
       UNITY_VERSION: ${{ matrix.version }}
     steps:
@@ -217,16 +221,19 @@ jobs:
         with:
           # Relative paths: GameCI resolves them inside the container's
           # /github/workspace mount of this checkout.
-          projectPath: .ci-project
+          projectPath: ci-project
           unityVersion: ${{ matrix.version }}
           # Verified Docker Hub tags for the three core versions:
           #   unityci/editor:ubuntu-6000.0.85f2-base-4.0.0
           #   unityci/editor:ubuntu-6000.3.11f1-base-4.0.0
           #   unityci/editor:ubuntu-6000.6.8f1-base-4.0.0
           # For var-configured 6000.1-6000.5 versions the same tag pattern is
-          # assumed; override via repo var UNITY_EDITOR_IMAGE if a version
-          # ships a different rolling tag. See docs/ci-compatibility.md.
-          customImage: ${{ vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
+          # assumed; verify the tag exists on Docker Hub before setting the
+          # version var. See docs/ci-compatibility.md.
+          # vars.UNITY_EDITOR_IMAGE is a single-lane debug override and is
+          # honored ONLY for smoke-6.0; every matrix lane otherwise resolves
+          # its own unityci/editor:ubuntu-<version>-base-<rolling> image.
+          customImage: ${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
           testMode: editmode
           artifactsPath: artifacts
 
@@ -239,13 +246,15 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         run: |
           set -euo pipefail
-          IMAGE="${{ vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}"
+          # Same image rule as the GameCI step: vars.UNITY_EDITOR_IMAGE only
+          # overrides the smoke-6.0 lane; matrix lanes resolve their own tag.
+          IMAGE="${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}"
           # License activation inside raw `docker run`: personal licenses get
           # their .ulf written to the per-user Unity licenses dir; Pro seats
-          # are activated via -serial/-username/-password and ALWAYS returned
-          # via an EXIT trap so seats are never leaked on failure.
-          # Secret values are never echoed. UNVERIFIED on hosted runners -
-          # see docs/ci-compatibility.md.
+          # are activated via -serial/-username/-password and a seat-return
+          # EXIT trap is installed BEFORE activation (best-effort, || true -
+          # see docs/ci-compatibility.md). Secret values are never echoed.
+          # UNVERIFIED on hosted runners - see docs/ci-compatibility.md.
           docker run --rm \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
@@ -256,10 +265,13 @@ jobs:
                 mkdir -p /root/.local/share/unity3d/Unity
                 printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
               elif [ -n "${UNITY_SERIAL:-}" ]; then
+                # Install the seat-return trap BEFORE the -serial activation
+                # pass so even a mid-activation failure attempts a return.
+                # Best-effort only (|| true) - see docs/ci-compatibility.md.
+                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/smoke/license-return.log || true" EXIT
                 unity-editor -batchmode -nographics \
                   -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
                   -quit -logFile /project/smoke/license-activate.log || true
-                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/smoke/license-return.log || true" EXIT
               fi
               unity-editor -batchmode -nographics -quit \
                 -projectPath /project \
@@ -269,38 +281,61 @@ jobs:
                 --report-dir smoke/Reports/CiSmoke \
                 -logFile /project/smoke/ci-cli-smoke.log'
           test -f "$CI_PROJECT_DIR/smoke/ci-cli-smoke.log"
+          # The CLI must actually emit BOTH report files, non-empty - a
+          # missing/empty report means the dry-run silently did nothing.
+          test -s "$CI_PROJECT_DIR/smoke/Reports/CiSmoke/migration-report.json"
+          test -s "$CI_PROJECT_DIR/smoke/Reports/CiSmoke/migration-report.md"
           grep -F "[LocSuite.I2Migrator]" "$CI_PROJECT_DIR/smoke/ci-cli-smoke.log" | tail -40 || true
 
       - name: Evaluate EditMode XML + Unity log
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          # Prefer the GameCI artifacts dir (EditMode XML + Unity editor log).
-          # The CLI smoke lane writes under .ci-project/smoke/ - explicitly
-          # excluded so the evaluator can never mistake ci-cli-smoke.log for
-          # the EditMode log. Project dir is only a fallback.
-          $roots = @($env:CI_ARTIFACTS_DIR, $env:CI_PROJECT_DIR)
-          $xml = $null
-          foreach ($root in $roots) {
-            if (-not (Test-Path -LiteralPath $root)) { continue }
-            $xml = Get-ChildItem -LiteralPath $root -Recurse -Filter *.xml -File -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch '[\\/]smoke[\\/]' -and (Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue) -match '<test-run' } |
-              Select-Object -First 1
-            if ($null -ne $xml) { break }
+          # game-ci/unity-test-runner@v4 invokes the editor with deterministic
+          # outputs inside artifactsPath (verified in its run_tests.sh):
+          #   artifacts/editmode-results.xml  - NUnit XML for testMode editmode
+          #   artifacts/editmode.log          - Unity editor log (-logFile)
+          # Bind STRICTLY to those two files under artifacts/ - no fallback to
+          # ci-project logs, so the CLI smoke log (ci-cli-smoke.log,
+          # license-activate.log, license-return.log under ci-project/smoke/)
+          # or any other stray *.log can never be evaluated as the EditMode log.
+          $artifacts = $env:CI_ARTIFACTS_DIR
+          if ([string]::IsNullOrWhiteSpace($artifacts)) { $artifacts = "artifacts" }
+          $xmlPath = Join-Path $artifacts "editmode-results.xml"
+          $logPath = Join-Path $artifacts "editmode.log"
+          if (-not (Test-Path -LiteralPath $xmlPath)) {
+            throw "GameCI EditMode results XML not found: $xmlPath"
           }
-          $log = $null
-          foreach ($root in $roots) {
-            if (-not (Test-Path -LiteralPath $root)) { continue }
-            $log = Get-ChildItem -LiteralPath $root -Recurse -Include *.log,Editor.log -File -ErrorAction SilentlyContinue |
-              Where-Object { $_.Name -notmatch 'ci-cli-smoke|license-activate|license-return' -and $_.FullName -notmatch '[\\/]smoke[\\/]' } |
-              Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($null -ne $log) { break }
+          if (-not (Test-Path -LiteralPath $logPath)) {
+            throw "GameCI EditMode Unity log not found: $logPath"
           }
-          if ($null -eq $xml) { throw "No NUnit XML results found under $($roots -join ', ')" }
-          if ($null -eq $log) { throw "No Unity editor log found under $($roots -join ', ')" }
-          Write-Host "Evaluating $($xml.FullName) against $($log.FullName)"
+          Write-Host "Evaluating $xmlPath against $logPath"
           pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
-            -XmlPath $xml.FullName -LogPath $log.FullName -UnityExitCode 0
+            -XmlPath $xmlPath -LogPath $logPath -UnityExitCode 0
+
+      - name: Record Unity version provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Provenance record: which image tag ran, which Unity version the
+          # project asked for, and which version the editor itself reported.
+          # Uploaded with the artifacts so hosted evidence is never mislabeled.
+          IMAGE="${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}"
+          OUT="$CI_ARTIFACTS_DIR/actual-unity-version.txt"
+          mkdir -p "$CI_ARTIFACTS_DIR"
+          LOG="$CI_ARTIFACTS_DIR/editmode.log"
+          ENGINE_LINE=""
+          if [ -f "$LOG" ]; then
+            ENGINE_LINE="$(grep -m1 -E 'Initialize engine version|^version:' "$LOG" || true)"
+          fi
+          {
+            echo "requested-unity-version: $UNITY_VERSION"
+            echo "editor-image: $IMAGE"
+            echo "projectversion-txt: $(cat "$CI_PROJECT_DIR/ProjectSettings/ProjectVersion.txt" 2>/dev/null | tr -d '\r' || true)"
+            echo "editmode-log-engine-line: ${ENGINE_LINE:-NOT-FOUND}"
+          } > "$OUT"
+          cat "$OUT"
 
       - name: Upload results and logs
         if: always()
@@ -309,9 +344,9 @@ jobs:
           name: unity-${{ matrix.version }}-results
           path: |
             artifacts/
-            .ci-project/**/*.log
-            .ci-project/**/*.xml
-            .ci-project/**/Reports/
+            ci-project/**/*.log
+            ci-project/**/*.xml
+            ci-project/**/Reports/
           retention-days: 7
           if-no-files-found: warn
 
@@ -322,10 +357,14 @@ jobs:
     # Graphical capture on Linux xvfb/Mesa is UNVERIFIED on hosted runners -
     # see docs/ci-compatibility.md for exact limitations.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_screenshots == true }}
+    # Informational opt-in lane: xvfb/license/capture failures must NEVER
+    # fail the workflow - the run stays green and the artifacts are simply
+    # absent for human review.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      CI_PROJECT_DIR: ${{ github.workspace }}/.ci-project-shots
+      CI_PROJECT_DIR: ${{ github.workspace }}/ci-project-shots
       UNITY_VERSION: 6000.0.85f2
     steps:
       - name: Checkout
@@ -476,10 +515,12 @@ jobs:
                 mkdir -p /root/.local/share/unity3d/Unity
                 printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
               elif [ -n "${UNITY_SERIAL:-}" ]; then
+                # Trap BEFORE activation (best-effort, || true) so even a
+                # mid-activation failure attempts the seat return.
+                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/license-return.log || true" EXIT
                 unity-editor -batchmode -nographics \
                   -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
                   -quit -logFile /project/license-activate.log || true
-                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/license-return.log || true" EXIT
               fi
               xvfb-run -a -s "-screen 0 1280x800x24" \
                 unity-editor \
@@ -494,7 +535,7 @@ jobs:
         with:
           name: unity-6000.0.85f2-ui-screenshots
           path: |
-            .ci-project-shots/ci-screenshots/
-            .ci-project-shots/ci-screenshot.log
+            ci-project-shots/ci-screenshots/
+            ci-project-shots/ci-screenshot.log
           retention-days: 7
           if-no-files-found: warn
