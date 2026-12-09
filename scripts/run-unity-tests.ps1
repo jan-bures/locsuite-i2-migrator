@@ -172,10 +172,10 @@ function Invoke-TestRunEvaluation {
 
     if (Test-Path -LiteralPath $LogPath) {
         try {
-            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'error CS\d+')) {
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'error [A-Za-z]+\d+')) {
                 $compilerErrorLines.Add($match.Line)
             }
-            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'warning CS\d+')) {
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'warning [A-Za-z]+\d+')) {
                 $compilerWarningLines.Add($match.Line)
             }
             foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'error:')) {

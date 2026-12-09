@@ -196,21 +196,19 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
         private static Assembly FindAssembly(string name)
         {
-            Assembly assembly = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
-            if (assembly == null)
+            if (string.Equals(name, EditorAssemblyName, StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    assembly = Assembly.Load(name);
-                }
-                catch (Exception)
-                {
-                    assembly = null;
-                }
+                return typeof(LocSuite.I2Migrator.Editor.Model.I2SourceModel).Assembly;
             }
 
-            return assembly;
+            try
+            {
+                return Assembly.Load(name);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static IEnumerable<Delegate> GetEditorUpdateCallbacks()

@@ -1498,6 +1498,14 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     while (index < currentLine.Length)
                     {
                         char c = currentLine[index];
+                        if (!inSingle &&
+                            !inDouble &&
+                            c == '#' &&
+                            (index == 0 || currentLine[index - 1] == ' ' || currentLine[index - 1] == '\t'))
+                        {
+                            break;
+                        }
+
                         builder.Append(c);
 
                         if (inSingle)
@@ -1552,7 +1560,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         index++;
                     }
 
-                    string nextLine = ConsumeContinuationLine(ownerIndent);
+                    string nextLine = ConsumeFlowContinuationLine(ownerIndent, inSingle || inDouble);
                     if (nextLine == null)
                     {
                         return builder.ToString();
@@ -1562,6 +1570,38 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     currentLine = nextLine;
                     index = 0;
                 }
+            }
+
+            private string ConsumeFlowContinuationLine(int ownerIndent, bool inQuotes)
+            {
+                while (_position < _lines.Count)
+                {
+                    YamlLine line = _lines[_position];
+                    if (!inQuotes && (line.IsBlank || line.IsComment))
+                    {
+                        _position++;
+                        continue;
+                    }
+
+                    if (!line.IsBlank && line.Indent < ownerIndent)
+                    {
+                        return null;
+                    }
+
+                    if (!line.IsBlank &&
+                        line.Indent == ownerIndent &&
+                        !inQuotes &&
+                        !line.Text.StartsWith("]", StringComparison.Ordinal) &&
+                        !line.Text.StartsWith("}", StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
+
+                    _position++;
+                    return line.IsBlank ? string.Empty : line.Text;
+                }
+
+                return null;
             }
 
             private static List<string> SplitFlowItems(string inner)

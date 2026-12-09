@@ -1226,5 +1226,22 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(model.Languages[0].Flags, Is.EqualTo(1));
             Assert.IsTrue(model.ParseWarnings.Exists(w => w.IndexOf("conflicting flags", StringComparison.OrdinalIgnoreCase) >= 0));
         }
+
+        [Test]
+        public void Parse_IgnoresCommentsInsideMultilineFlowSequence()
+        {
+            const string terms =
+                "    - Term: Greeting\n" +
+                "      TermType: 0\n" +
+                "      Languages: [\n" +
+                "        # A translator note\n" +
+                "        \"Hello\"\n" +
+                "        ]\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("Greeting", out I2TermEntry greeting);
+            Assert.That(greeting.GetTranslation(0), Is.EqualTo("Hello"));
+        }
     }
 }
