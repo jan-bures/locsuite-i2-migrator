@@ -65,11 +65,11 @@ and the run aborts if a Unity `using` directive appears.
   unreliable on hosted checkouts); all content/clean-room checks still run.
   The script is Windows-path-bound by design and is not modified for Linux.
 
-### `.github/workflows/unity-compatibility.yml` — trusted matrix (opt-in)
+### `.github/workflows/unity-compatibility.yml` — trusted matrix (currently manual `workflow_dispatch`)
 
-- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Automatic `push` and `schedule` triggers are intentionally disabled while Unity Personal `.ulf` activation is blocked on Unity 6 + GameCI v4 (standard `ubuntu-latest` + GameCI preserved; no self-hosted or larger runners). Re-enable `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) once `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus), a Unity License Server, or an upstream GameCI v4 Personal fix is available.
+- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Native GameCI v4 Personal seat activation (`UNITY_EMAIL` + `UNITY_PASSWORD`) and `max-parallel: 1` seat serialization are wired; `workflow_dispatch`-only stays active until the Unity ID credentials are configured and `smoke-6.0` + `main-core` pass, at which point `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) can be re-enabled.
 - `permissions: contents: read`, `ubuntu-latest` only, `timeout-minutes: 90`,
-  `fail-fast: false`, preview lanes `continue-on-error: true`.
+  `fail-fast: false`, `max-parallel: 1` (serializes matrix lanes so concurrent jobs do not exhaust Personal seats), preview lanes `continue-on-error: true`.
 - **Trust boundary:** no `pull_request`/`pull_request_target` — fork code
   never sees `UNITY_*` secrets. Secrets are only referenced inside this
   workflow on standard hosted runners.
@@ -110,10 +110,11 @@ floor and narrower than "everything".
 - `githubToken` is intentionally **not** passed: with `contents: read` the
   action cannot create check runs; results are consumed via uploaded
   artifacts instead.
-- License secrets: `UNITY_LICENSE` (personal `.ulf`) **or**
-  `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (professional). A guard
-  step fails fast with a sanitized message when neither set is complete;
-  values are never echoed.
+- License secrets (matching `game-ci/cli` `v0.1.77`):
+  1. `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus serial)
+  2. `UNITY_EMAIL` + `UNITY_PASSWORD` (Personal free seat via `Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` EXIT trap; requires a Unity ID password login with **2FA disabled** — a dedicated free CI account is recommended, avoiding Google/Apple SSO-only logins)
+  3. `UNITY_LICENSE` (Enterprise/Industry `.ulf` file; machine-bound Windows Personal `.ulf` files fail in Linux containers with `Code 400: Machine bindings don't match`).
+  A guard step fails fast with a sanitized message when none of the three is complete; values are never echoed.
 
 #### Per-lane flow (headless job)
 
@@ -128,7 +129,7 @@ floor and narrower than "everything".
    the GameCI/docker bind mount), writes its own `ProjectVersion.txt` with
    the matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
    is never modified.
-2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, relative
+2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, `coverageEnabled: false` (since `com.unity.testtools.codecoverage` is not installed), relative
    `projectPath: ci-project` / `artifactsPath: artifacts`.
 3. CLI smoke: raw `docker run -v $CI_PROJECT_DIR:/project` of the same
    image executing `I2MigratorCli.RunFromCommandLine` (`--mode dry-run
@@ -151,24 +152,28 @@ floor and narrower than "everything".
 #### License activation inside raw `docker run` (CLI smoke + screenshots)
 
 `unity-editor` does not auto-activate from `UNITY_*` env vars alone. Both
-raw-docker lanes therefore:
+raw-docker lanes therefore mirror `game-ci/cli` `v0.1.77`:
 
-- **Personal (`UNITY_LICENSE`):** write the secret verbatim (never echoed)
-  to `/root/.local/share/unity3d/Unity/Unity_lic.ulf` inside the container.
-- **Pro (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`):** install an
+- **Pro/Plus (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`):** install an
   `EXIT` trap running `-returnlicense -username/-password -quit` **before**
   the `-serial/-username/-password -quit` activation pass, so even a
-  mid-activation failure attempts a seat return. Honest caveat: the trap is
-  **best-effort** (`|| true` inside the trap) — if the container dies hard
-  (OOM kill, `docker run --rm` teardown racing the trap, editor binary
-  missing), the return may not complete and a seat can leak until Unity's
-  seat timeout reclaims it. Seat leaks are still not acceptable on shared CI
-  minutes, which is why activation failures surface as lane failures for
-  review rather than being silently retried forever.
+  mid-activation failure attempts a seat return.
+- **Personal (`UNITY_EMAIL` + `UNITY_PASSWORD`, no `UNITY_SERIAL`):** install an
+  `EXIT` trap running `/opt/unity/Editor/Data/Resources/Licensing/Client/Unity.Licensing.Client --return-ulf`
+  (falling back to `unity-editor -returnlicense` if `Ulf license file not found`),
+  then acquire the seat with `--activate-all --include-personal` and fail fast on
+  `No seat available` or `No license activation found for this computer`.
+- **Offline `.ulf` (`UNITY_LICENSE`):** write the secret verbatim (never echoed)
+  to `/root/.local/share/unity3d/Unity/Unity_lic.ulf` inside the container.
 
-This is **unverified on hosted runners** (first `smoke-6.0` dispatch will
-confirm); the GameCI test-runner step itself handles activation through
-its own entrypoint and is unaffected.
+Honest caveat: the `EXIT` return trap is **best-effort** (`|| true` inside the
+trap) — if a container dies hard (OOM kill or `docker run --rm` teardown race),
+the return may not complete until Unity's seat timeout reclaims it. The
+`headless` matrix sets `max-parallel: 1` and `unity-6-0-ui-screenshots` depends
+on `headless` so concurrent jobs do not compete for the same seat.
+
+The raw `docker run` paths are **unverified on hosted runners** (next `smoke-6.0`
+dispatch will confirm).
 
 #### `unity-6-0-ui-screenshots` job — experimental, opt-in only
 
@@ -245,19 +250,17 @@ its own entrypoint and is unaffected.
 - **`unity-compatibility.yml` (`smoke-6.0`, run `48420988255`) — BLOCKED at Unity Personal license activation:**
   - Standard `ubuntu-latest` matrix resolution, checkout, secret presence check, disk cleanup, disposable project build, `unityci/editor:ubuntu-6000.0.85f2-base-4.0.0` Docker pull, provenance logging (`actual-unity-version.txt`), and artifact upload all succeeded.
   - `game-ci/unity-test-runner@v4` failed before project import with `[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)` (`Machine Id: D7nTUnjNAmtsUMcnoyrqkgIbYdM=`) when loading the Windows `Unity_lic.ulf` secret, matching open upstream `game-ci/unity-test-runner#336` and `game-ci/documentation#408` (manual Personal `.alf -> .ulf` web conversion was also removed).
-  - Workflow is kept opt-in (`workflow_dispatch` only) on standard `ubuntu-latest` + GameCI until a Unity Pro/Plus serial (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`), a Unity License Server, or an upstream GameCI v4 Personal fix is available.
+  - **Workflow & Personal seat diagnosis (fixed for next run):** `game-ci/cli` `v0.1.77` source confirms Personal seats on Linux GameCI v4 activate via `UNITY_EMAIL` + `UNITY_PASSWORD` (`Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` seat return, proven green in `game-ci/cli`'s weekly `licensing-capability-matrix.yml`), rather than machine-bound `.ulf` files. `unity-compatibility.yml` is updated to support `UNITY_EMAIL` + `UNITY_PASSWORD` (with `max-parallel: 1` seat serialization and `coverageEnabled: false`) and stays `workflow_dispatch` only until those secrets are configured and `smoke-6.0` + `main-core` pass.
 
-### NOT yet verified — requires Pro/Plus credentials, License Server, or upstream Personal fix
+### NOT yet verified — requires `UNITY_EMAIL` + `UNITY_PASSWORD` (or Pro/Plus serial) run
 
-- Post-activation GameCI EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
+- `game-ci/unity-test-runner@v4` Personal activation + EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
 - Raw `docker run` license activation and headless CLI smoke step (`I2MigratorCli.RunFromCommandLine`) inside the GameCI container.
 - The opt-in `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import availability, PNG validity).
 
 ### Jan's prerequisites (nothing here was executed against GitHub)
 
-- Enable GitHub Actions on `jan-bures/locsuite-i2-migrator`.
-- Add repository secrets: `UNITY_LICENSE` **or**
-  `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`.
+- Set `UNITY_EMAIL` + `UNITY_PASSWORD` (Unity ID with 2FA disabled; dedicated free CI account recommended) **or** `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus) **or** Enterprise/Industry `UNITY_LICENSE`, and remove any Windows Personal `UNITY_LICENSE` `.ulf` so GameCI takes the clean `personal` route.
 - Optional repository variables: `UNITY_6000_{1..5}_VERSION`,
   `UNITY_6000_7_VERSION`, `UNITY_7000_0_VERSION`,
   `UNITY_EDITOR_IMAGE`, `UNITY_EDITOR_IMAGE_ROLLING`.
