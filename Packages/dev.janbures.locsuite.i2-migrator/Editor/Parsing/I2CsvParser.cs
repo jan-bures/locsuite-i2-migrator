@@ -31,6 +31,27 @@ namespace LocSuite.I2Migrator.Editor.Parsing
         }
 
         /// <summary>
+        /// Reads a .csv, .tsv, or .txt export and chooses its delimiter from the extension.
+        /// Plain .txt exports produced by spreadsheet tools are tab-separated.
+        /// </summary>
+        public static I2SourceModel ParseFromFile(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath))
+            {
+                throw new ArgumentException("A CSV/TSV source file path is required.", nameof(filePath));
+            }
+
+            string content = File.ReadAllText(filePath);
+            string extension = Path.GetExtension(filePath);
+            if (string.Equals(extension, ".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseCsv(content, filePath);
+            }
+
+            return ParseTsv(content, filePath);
+        }
+
+        /// <summary>
         /// Parses delimited content. Quoted fields may contain the delimiter, CRLF/LF,
         /// and doubled quotes (<c>""</c>). Unterminated quoted fields and characters that
         /// follow a closing quote are rejected instead of being silently repaired.
