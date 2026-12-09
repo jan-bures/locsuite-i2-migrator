@@ -1,21 +1,24 @@
 name: Unity Compatibility
 
-# Trusted compatibility matrix for LocSuite I2 Migrator (opt-in workflow_dispatch).
+# Trusted compatibility matrix for LocSuite I2 Migrator (currently manual
+# workflow_dispatch until secrets + hosted verification are complete).
 #
 # Trust boundary: this workflow NEVER runs on pull_request or
-# pull_request_target. It is strictly opt-in (manual workflow_dispatch only) on
-# standard GitHub-hosted ubuntu-latest runners with game-ci/unity-test-runner@v4
-# (Linux-only, per GameCI docs) and is the ONLY place Unity license secrets
-# are used.
+# pull_request_target. It runs on standard GitHub-hosted ubuntu-latest runners
+# with game-ci/unity-test-runner@v4 (Linux-only, per GameCI docs) and is the
+# ONLY place Unity license secrets are used.
 #
-# Status note (09.12.2026): Automatic push/schedule triggers are paused because
-# Unity Personal .ulf activation on GameCI v4 + Unity 6 fails in Linux
-# containers with `Code 400: Machine bindings don't match` (upstream
-# game-ci/unity-test-runner#336 and game-ci/documentation#408; manual
-# Personal .alf -> .ulf web conversion was also removed). Re-enable push/schedule
-# triggers once UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD (Pro/Plus), a
-# Unity License Server, or an upstream GameCI v4 Unity 6 Personal fix is
-# available.
+# Licensing support (matches game-ci/cli v0.1.77):
+#   1. Pro/Plus serial: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD
+#   2. Personal (free): UNITY_EMAIL + UNITY_PASSWORD (2FA disabled; activates
+#      via Unity.Licensing.Client --activate-all --include-personal and returns
+#      the seat on exit via --return-ulf; matrix runs max-parallel: 1)
+#   3. Enterprise/Industry offline .ulf: UNITY_LICENSE
+#
+# Status note (09.12.2026): Native GameCI v4 Personal seat activation and
+# max-parallel: 1 seat serialization are wired. Keep workflow_dispatch-only
+# until UNITY_EMAIL + UNITY_PASSWORD are configured in repository secrets and
+# hosted smoke-6.0 + main-core pass, then re-enable push/schedule triggers.
 #
 # Mode semantics (see docs/ci-compatibility.md):
 #   smoke-6.0           - single 6000.0 lane (6000.0.85f2). Default for
@@ -138,6 +141,7 @@ jobs:
     continue-on-error: ${{ matrix.preview == true }}
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       # Visible (non-dot) dir: actions/upload-artifact@v4 silently excludes
@@ -159,12 +163,14 @@ jobs:
         run: |
           set -euo pipefail
           # Presence check only - secret values are never echoed.
-          if [ -n "${UNITY_LICENSE:-}" ]; then
-            echo "License mode: UNITY_LICENSE (personal .ulf)"
-          elif [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
-            echo "License mode: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD (professional)"
+          if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+            echo "License mode: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD (Pro/Plus)"
+          elif [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+            echo "License mode: UNITY_EMAIL + UNITY_PASSWORD (Personal via Unity.Licensing.Client)"
+          elif [ -n "${UNITY_LICENSE:-}" ]; then
+            echo "License mode: UNITY_LICENSE (.ulf file)"
           else
-            echo "::error::Unity license secrets are not configured. Set UNITY_LICENSE (personal) or UNITY_SERIAL+UNITY_EMAIL+UNITY_PASSWORD (professional) in repository secrets."
+            echo "::error::Unity license secrets are not configured. Set UNITY_EMAIL+UNITY_PASSWORD (Personal, 2FA disabled), UNITY_SERIAL+UNITY_EMAIL+UNITY_PASSWORD (Pro/Plus), or UNITY_LICENSE (.ulf) in repository secrets."
             exit 1
           fi
 
@@ -238,6 +244,7 @@ jobs:
           # its own unityci/editor:ubuntu-<version>-base-<rolling> image.
           customImage: ${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
           testMode: editmode
+          coverageEnabled: false
           artifactsPath: artifacts
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
@@ -264,10 +271,7 @@ jobs:
             "$IMAGE" bash -lc '
               set -e
               mkdir -p /project/smoke
-              if [ -n "${UNITY_LICENSE:-}" ]; then
-                mkdir -p /root/.local/share/unity3d/Unity
-                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
-              elif [ -n "${UNITY_SERIAL:-}" ]; then
+              if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
                 # Install the seat-return trap BEFORE the -serial activation
                 # pass so even a mid-activation failure attempts a return.
                 # Best-effort only (|| true) - see docs/ci-compatibility.md.
@@ -275,6 +279,27 @@ jobs:
                 unity-editor -batchmode -nographics \
                   -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
                   -quit -logFile /project/smoke/license-activate.log || true
+              elif [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+                CLIENT="/opt/unity/Editor/Data/Resources/Licensing/Client/Unity.Licensing.Client"
+                return_personal() {
+                  "$CLIENT" --return-ulf > /project/smoke/license-return.log 2>&1 || true
+                  if grep -qF "Ulf license file not found" /project/smoke/license-return.log 2>/dev/null; then
+                    unity-editor -batchmode -nographics -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -quit -logFile /project/smoke/license-return-editor.log || true
+                  fi
+                }
+                trap return_personal EXIT
+                if ! "$CLIENT" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" > /project/smoke/license-activate.log 2>&1; then
+                  cat /project/smoke/license-activate.log || true
+                  exit 1
+                fi
+                if grep -qiE "No seat available|No license activation found for this computer" /project/smoke/license-activate.log; then
+                  cat /project/smoke/license-activate.log
+                  echo "::error::Unity processed the Personal activation request but assigned no seat."
+                  exit 1
+                fi
+              elif [ -n "${UNITY_LICENSE:-}" ]; then
+                mkdir -p /root/.local/share/unity3d/Unity
+                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
               fi
               unity-editor -batchmode -nographics -quit \
                 -projectPath /project \
@@ -330,7 +355,7 @@ jobs:
           LOG="$CI_ARTIFACTS_DIR/editmode.log"
           ENGINE_LINE=""
           if [ -f "$LOG" ]; then
-            ENGINE_LINE="$(grep -m1 -E 'Initialize engine version|^version:' "$LOG" || true)"
+            ENGINE_LINE="$(grep -m1 -E 'Initialize engine version|Unity Editor version:|^version:' "$LOG" || true)"
           fi
           {
             echo "requested-unity-version: $UNITY_VERSION"
@@ -355,8 +380,10 @@ jobs:
 
   unity-6-0-ui-screenshots:
     name: unity-6.0 UI screenshots (6000.0.85f2, experimental)
+    needs: [headless]
     # Separate, opt-in lane: NEVER blocks the headless matrix, never gates on
-    # pixel diffs. Runs only for manual dispatches with include_screenshots.
+    # pixel diffs. Runs only for manual dispatches with include_screenshots and
+    # waits for headless so it does not contend for a Personal seat.
     # Graphical capture on Linux xvfb/Mesa is UNVERIFIED on hosted runners -
     # see docs/ci-compatibility.md for exact limitations.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_screenshots == true }}
@@ -382,8 +409,14 @@ jobs:
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         run: |
           set -euo pipefail
-          if [ -z "${UNITY_LICENSE:-}" ] && { [ -z "${UNITY_SERIAL:-}" ] || [ -z "${UNITY_EMAIL:-}" ] || [ -z "${UNITY_PASSWORD:-}" ]; }; then
-            echo "::error::Unity license secrets are not configured."
+          if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+            echo "License mode: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD (Pro/Plus)"
+          elif [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+            echo "License mode: UNITY_EMAIL + UNITY_PASSWORD (Personal via Unity.Licensing.Client)"
+          elif [ -n "${UNITY_LICENSE:-}" ]; then
+            echo "License mode: UNITY_LICENSE (.ulf file)"
+          else
+            echo "::error::Unity license secrets are not configured. Set UNITY_EMAIL+UNITY_PASSWORD (Personal, 2FA disabled), UNITY_SERIAL+UNITY_EMAIL+UNITY_PASSWORD (Pro/Plus), or UNITY_LICENSE (.ulf) in repository secrets."
             exit 1
           fi
 
@@ -514,16 +547,34 @@ jobs:
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
               set -e
-              if [ -n "${UNITY_LICENSE:-}" ]; then
-                mkdir -p /root/.local/share/unity3d/Unity
-                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
-              elif [ -n "${UNITY_SERIAL:-}" ]; then
+              if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
                 # Trap BEFORE activation (best-effort, || true) so even a
                 # mid-activation failure attempts the seat return.
                 trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/license-return.log || true" EXIT
                 unity-editor -batchmode -nographics \
                   -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
                   -quit -logFile /project/license-activate.log || true
+              elif [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
+                CLIENT="/opt/unity/Editor/Data/Resources/Licensing/Client/Unity.Licensing.Client"
+                return_personal() {
+                  "$CLIENT" --return-ulf > /project/license-return.log 2>&1 || true
+                  if grep -qF "Ulf license file not found" /project/license-return.log 2>/dev/null; then
+                    unity-editor -batchmode -nographics -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -quit -logFile /project/license-return-editor.log || true
+                  fi
+                }
+                trap return_personal EXIT
+                if ! "$CLIENT" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" > /project/license-activate.log 2>&1; then
+                  cat /project/license-activate.log || true
+                  exit 1
+                fi
+                if grep -qiE "No seat available|No license activation found for this computer" /project/license-activate.log; then
+                  cat /project/license-activate.log
+                  echo "::error::Unity processed the Personal activation request but assigned no seat."
+                  exit 1
+                fi
+              elif [ -n "${UNITY_LICENSE:-}" ]; then
+                mkdir -p /root/.local/share/unity3d/Unity
+                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
               fi
               xvfb-run -a -s "-screen 0 1280x800x24" \
                 unity-editor \
