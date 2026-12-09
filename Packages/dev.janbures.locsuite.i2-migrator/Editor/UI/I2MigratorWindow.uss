@@ -730,6 +730,16 @@ Label {
     color: rgb(112, 42, 31);
 }
 
+.locsuite-theme-dark .locsuite-badge-warning {
+    background-color: rgb(118, 90, 34);
+    color: rgb(255, 240, 200);
+}
+
+.locsuite-theme-light .locsuite-badge-warning {
+    background-color: rgb(244, 222, 168);
+    color: rgb(98, 64, 12);
+}
+
 .locsuite-kpi-banner {
     flex-direction: row;
     flex-wrap: wrap;

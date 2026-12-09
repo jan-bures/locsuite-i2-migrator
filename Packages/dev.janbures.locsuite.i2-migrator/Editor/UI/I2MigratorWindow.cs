@@ -26,6 +26,7 @@ namespace LocSuite.I2Migrator.Editor.UI
         private const string ReadyBadgeClass = "locsuite-badge-ready";
         private const string StaleBadgeClass = "locsuite-badge-stale";
         private const string SuccessBadgeClass = "locsuite-badge-success";
+        private const string WarningBadgeClass = "locsuite-badge-warning";
         private const string ErrorBadgeClass = "locsuite-badge-error";
         private const string ExportReportsDisabledReason = "Run a dry-run preview before exporting reports.";
         private const string SourceFileFilter = "asset,prefab,unity,csv,tsv,txt";
@@ -2064,7 +2065,8 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return;
             }
 
-            if (plan != null && !PlanHasVisibleChanges(plan))
+            int reviewCount = plan != null && plan.ManualReviewItems != null ? plan.ManualReviewItems.Count : 0;
+            if (plan != null && !PlanHasVisibleChanges(plan) && reviewCount == 0)
             {
                 _previewStateBanner.AddToClassList("locsuite-state-no-change");
                 _previewStateTitle.text = "No changes planned";
@@ -2072,13 +2074,14 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return;
             }
 
-            int reviewCount = plan != null && plan.ManualReviewItems != null ? plan.ManualReviewItems.Count : 0;
             if (reviewCount > 0)
             {
                 _previewStateBanner.AddToClassList("locsuite-state-warning");
-                _previewStateTitle.text = "Ready with manual review";
+                _previewStateTitle.text = PlanHasVisibleChanges(plan)
+                    ? "Ready with manual review"
+                    : "Manual review required";
                 _previewStateDetails.text = reviewCount.ToString(CultureInfo.InvariantCulture) +
-                    " item(s) need a human decision. Review them before applying the plan.";
+                    " item(s) need a human decision. Unresolved plural or unsupported items stay skipped.";
             }
             else
             {
@@ -2163,23 +2166,30 @@ namespace LocSuite.I2Migrator.Editor.UI
 
             if (_reportStatusBadge != null)
             {
+                bool hasManualReview = result != null && HasUnresolvedReviewItems(result, plan);
                 string text = "No run yet";
                 if (result != null)
                 {
                     if (result.DryRun)
                     {
-                        text = result.Succeeded ? "Dry-run preview ready" : "Dry-run failed";
+                        text = result.Succeeded
+                            ? (hasManualReview ? "Dry-run · manual review" : "Dry-run preview ready")
+                            : "Dry-run failed";
                     }
                     else
                     {
-                        text = result.Succeeded ? "Migration succeeded" : "Migration failed";
+                        text = result.Succeeded
+                            ? (hasManualReview ? "Applied with manual review" : "Migration succeeded")
+                            : "Migration failed";
                     }
                 }
 
                 _reportStatusBadge.text = text;
-                bool success = result != null && result.Succeeded;
+                bool success = result != null && result.Succeeded && !hasManualReview;
+                bool warning = result != null && result.Succeeded && hasManualReview;
                 bool error = result != null && !result.Succeeded;
                 _reportStatusBadge.EnableInClassList(SuccessBadgeClass, success);
+                _reportStatusBadge.EnableInClassList(WarningBadgeClass, warning);
                 _reportStatusBadge.EnableInClassList(ErrorBadgeClass, error);
             }
 
@@ -2319,7 +2329,8 @@ namespace LocSuite.I2Migrator.Editor.UI
                 ", update " + Count(summary.EntriesUpdate) +
                 ", skip existing " + Count(summary.EntriesSkipExisting) +
                 ", unchanged " + Count(summary.EntriesUnchanged) +
-                ", skip unsupported " + Count(summary.EntriesSkipUnsupportedType) + "\n" +
+                ", skip unsupported " + Count(summary.EntriesSkipUnsupportedType) +
+                ", skip manual review " + Count(summary.EntriesSkipManualReview) + "\n" +
                 "Components: migrate " + Count(summary.ComponentsMigrate) +
                 ", already migrated " + Count(summary.ComponentsAlreadyMigrated) +
                 ", skip for review " + Count(summary.ComponentsSkipManualReview) + "\n" +
@@ -2388,7 +2399,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             for (int i = 0; i < entryCount; i++)
             {
                 PlannedEntryAction entry = plan.Entries[i];
-                builder.Append("  ").Append(entry.Action).Append("  ")
+                builder.Append("  ").Append(DescribeEntryAction(entry.Action)).Append("  ")
                     .Append(DisplayValue(entry.TableName)).Append(" / ").Append(DisplayValue(entry.EntryKey))
                     .Append(" [").Append(DisplayValue(entry.LocaleCode)).Append("]  ")
                     .Append(DisplayValue(entry.ConvertedValue)).Append('\n');
@@ -2430,6 +2441,47 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
 
             return builder.ToString();
+        }
+
+        private static string DescribeEntryAction(EntryActionKind action)
+        {
+            return action == EntryActionKind.SkipManualReview
+                ? "Skipped · plural review required"
+                : action.ToString();
+        }
+
+        private static bool HasUnresolvedReviewItems(MigrationResult result, MigrationPlan plan)
+        {
+            if (plan != null && plan.Summary != null &&
+                (plan.Summary.EntriesSkipManualReview > 0 ||
+                 plan.Summary.EntriesSkipUnsupportedType > 0 ||
+                 plan.Summary.ComponentsSkipManualReview > 0 ||
+                 plan.Summary.ReviewActionRequiredCount > 0))
+            {
+                return true;
+            }
+
+            return ContainsActionRequired(result != null ? result.ManualReviewItems : null) ||
+                   ContainsActionRequired(plan != null ? plan.ManualReviewItems : null);
+        }
+
+        private static bool ContainsActionRequired(List<ManualReviewItem> items)
+        {
+            if (items == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                ManualReviewItem item = items[i];
+                if (item != null && item.Severity == ManualReviewSeverity.ActionRequired)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void RevealReportFolder()

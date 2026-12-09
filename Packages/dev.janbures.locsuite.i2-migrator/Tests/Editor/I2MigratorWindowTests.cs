@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using LocSuite.I2Migrator.Editor.Model;
 using LocSuite.I2Migrator.Editor.UI;
 using NUnit.Framework;
@@ -10,6 +11,7 @@ using UnityEditor.Localization;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
 using UnityEngine.Localization;
+using UnityEngine.Localization.Tables;
 using UnityEngine.UIElements;
 
 namespace LocSuite.I2Migrator.Editor.Tests
@@ -323,7 +325,88 @@ namespace LocSuite.I2Migrator.Editor.Tests
             string reportSummary = window.rootVisualElement.Q<Label>("report-summary-text").text;
             StringAssert.Contains("Migration completed without errors", reportSummary);
             StringAssert.Contains("Created locale assets", reportSummary);
-            Assert.That(window.rootVisualElement.Q<Label>("report-status-badge").text, Is.EqualTo("Migration succeeded"));
+            Label badge = window.rootVisualElement.Q<Label>("report-status-badge");
+            Assert.That(badge.text, Is.EqualTo("Applied with manual review"));
+            Assert.That(badge.ClassListContains("locsuite-badge-warning"), Is.True);
+        }
+
+        [Test]
+        public void PreviewThenMigrate_WithCleanSourceWithoutReviewItems_ShowsMigrationSucceededBadge()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LocSuiteUiClean_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            _extraTempDirectories.Add(tempDir);
+            string cleanCsv = Path.Combine(tempDir, "clean.csv").Replace('\\', '/');
+            File.WriteAllText(
+                cleanCsv,
+                "Key,Type,Desc,English [en],Japanese [ja]\n" +
+                "UI/Play,Text,Start game,Play,開始\n",
+                new UTF8Encoding(false));
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            window.AddSourcePathForTests(cleanCsv);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+
+            window.ApplyReviewedPlan();
+            Assert.NotNull(window.LastExecutionResult);
+            Assert.That(window.LastExecutionResult.Succeeded, Is.True, string.Join("\n", window.LastExecutionResult.Errors));
+
+            Label badge = window.rootVisualElement.Q<Label>("report-status-badge");
+            Assert.That(badge.text, Is.EqualTo("Migration succeeded"));
+            Assert.That(badge.ClassListContains("locsuite-badge-success"), Is.True);
+        }
+
+        [Test]
+        public void PreviewAndApply_WithUnresolvedPluralEntry_ShowsSkippedLabelAndAppliedWithManualReviewBadge()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LocSuiteUiPlural_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            _extraTempDirectories.Add(tempDir);
+            string pluralCsv = Path.Combine(tempDir, "plural.csv").Replace('\\', '/');
+            File.WriteAllText(
+                pluralCsv,
+                "Key,Type,Desc,English [en],Japanese [ja]\n" +
+                "UI/AppleCount,Text,Plural,\"{[COUNT]} items\r\n[i2p_One]one item\",\n" +
+                "UI/Title,Text,Heading,Welcome,ようこそ\n",
+                new UTF8Encoding(false));
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            window.AddSourcePathForTests(pluralCsv);
+            window.RunDryRunPreview();
+
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            string actionsText = window.rootVisualElement.Q<Label>("preview-actions-text").text;
+            string summaryText = window.rootVisualElement.Q<Label>("preview-summary-text").text;
+            StringAssert.Contains("Skipped · plural review required", actionsText);
+            StringAssert.Contains("skip manual review 1", summaryText);
+            Assert.That(window.rootVisualElement.Q<Label>("report-status-badge").text, Is.EqualTo("Dry-run · manual review"));
+
+            VisualElement previewReviewList = window.rootVisualElement.Q<VisualElement>("preview-review-list");
+            StringBuilder reviewText = new StringBuilder();
+            foreach (Label label in previewReviewList.Query<Label>().ToList())
+            {
+                reviewText.AppendLine(label.text);
+            }
+
+            StringAssert.Contains("[i2p_One]one item", reviewText.ToString());
+
+            window.ApplyReviewedPlan();
+            Assert.NotNull(window.LastExecutionResult);
+            Assert.That(window.LastExecutionResult.Succeeded, Is.True, string.Join("\n", window.LastExecutionResult.Errors));
+
+            Label badge = window.rootVisualElement.Q<Label>("report-status-badge");
+            Assert.That(badge.text, Is.EqualTo("Applied with manual review"));
+            Assert.That(badge.ClassListContains("locsuite-badge-warning"), Is.True);
+
+            StringTableCollection uiTable = LocalizationEditorSettings.GetStringTableCollection("UI");
+            Assert.NotNull(uiTable);
+            StringTable enTable = uiTable.GetTable(new LocaleIdentifier("en")) as StringTable;
+            Assert.NotNull(enTable);
+            Assert.NotNull(enTable.GetEntry("Title"));
+            Assert.That(enTable.GetEntry("AppleCount"), Is.Null, "Unresolved plural entry must not be written to destination table.");
         }
 
         [Test]
