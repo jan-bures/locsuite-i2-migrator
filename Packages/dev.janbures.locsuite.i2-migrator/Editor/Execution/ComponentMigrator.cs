@@ -129,7 +129,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
             try
             {
                 root = PrefabUtility.LoadPrefabContents(assetPath);
-                HashSet<long> liveMissingFileIds = CollectLiveMissingSlotFileIds(assetPath, root, originalYaml);
                 bool changed = false;
                 HashSet<long> removedI2FileIds = new HashSet<long>();
                 List<GameObject> roots = new List<GameObject> { root };
@@ -144,6 +143,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         assetPath,
                         originalYaml,
                         runtimeReviewItems,
+                        removedI2FileIds,
                         out migrationSucceeded);
 
                     if (migrationSucceeded &&
@@ -166,13 +166,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 if (changed)
                 {
                     // Unity refuses SaveAsPrefabAsset while any missing-script slot exists.
-                    // They are removed only for the in-memory save; every original missing-script
-                    // YAML document is reinserted below except the exact migrated I2 components
-                    // that the caller explicitly asked to remove.
+                    // They are removed only for the in-memory save; every vanished MonoBehaviour
+                    // document whose owning GameObject remains is reinserted below except the exact
+                    // migrated I2 components in removedI2FileIds.
                     RemoveMissingScriptsRecursive(root);
                     PrefabUtility.SaveAsPrefabAsset(root, assetPath);
                     AddUnique(mutatedAssets, assetPath);
-                    ReinsertYamlMissingScripts(assetPath, originalYaml, liveMissingFileIds, removedI2FileIds);
+                    ReinsertYamlMissingScripts(assetPath, originalYaml, removedI2FileIds);
                 }
             }
             finally
@@ -235,6 +235,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         assetPath,
                         originalYaml,
                         runtimeReviewItems,
+                        removedYamlComponentIds,
                         out migrationSucceeded);
 
                     if (migrationSucceeded &&
@@ -286,6 +287,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             string assetPath,
             string originalYaml,
             List<ManualReviewItem> runtimeReviewItems,
+            HashSet<long> removedComponentFileIds,
             out bool migrationSucceeded)
         {
             migrationSucceeded = false;
@@ -345,7 +347,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return changed;
             }
 
-            changed = HandleI2Components(targetObject, options, assetPath, originalYaml, action, runtimeReviewItems) || changed;
+            changed = HandleI2Components(
+                targetObject,
+                options,
+                assetPath,
+                originalYaml,
+                action,
+                runtimeReviewItems,
+                removedComponentFileIds) || changed;
             if (changed)
             {
                 EditorUtility.SetDirty(targetObject);
@@ -737,7 +746,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             string assetPath,
             string originalYaml,
             PlannedComponentAction action,
-            List<ManualReviewItem> runtimeReviewItems)
+            List<ManualReviewItem> runtimeReviewItems,
+            HashSet<long> removedComponentFileIds)
         {
             Component i2Component = ResolveI2Component(targetObject, action, originalYaml);
             bool changed = false;
@@ -746,6 +756,17 @@ namespace LocSuite.I2Migrator.Editor.Execution
             {
                 if (i2Component != null)
                 {
+                    long removedId = GetPersistentFileId(i2Component);
+                    if (removedId == 0 && action.ComponentFileId != 0)
+                    {
+                        removedId = action.ComponentFileId;
+                    }
+
+                    if (removedId != 0 && removedComponentFileIds != null)
+                    {
+                        removedComponentFileIds.Add(removedId);
+                    }
+
                     UnityEngine.Object.DestroyImmediate(i2Component, true);
                     changed = true;
                 }
@@ -818,25 +839,55 @@ namespace LocSuite.I2Migrator.Editor.Execution
             PlannedComponentAction action,
             string originalYaml)
         {
+            if (targetObject == null || action == null)
+            {
+                return null;
+            }
+
             Component[] components = targetObject.GetComponents<Component>();
+            int index = ResolveI2ComponentIndex(
+                components.Length,
+                delegate (int i) { return components[i] == null; },
+                delegate (int i) { return GetPersistentFileId(components[i]); },
+                delegate (int i) { return HasI2SerializedShape(components[i]); },
+                delegate (int i) { return ReadStringSerializedProperty(components[i], "mTerm"); },
+                action,
+                originalYaml);
+            return index >= 0 && index < components.Length ? components[index] : null;
+        }
+
+        internal static int ResolveI2ComponentIndex(
+            int componentCount,
+            Func<int, bool> isNull,
+            Func<int, long> getFileId,
+            Func<int, bool> isI2Shape,
+            Func<int, string> readTerm,
+            PlannedComponentAction action,
+            string originalYaml)
+        {
+            if (action == null || componentCount <= 0 || isNull == null || getFileId == null || isI2Shape == null || readTerm == null)
+            {
+                return -1;
+            }
+
             if (action.ComponentFileId != 0)
             {
-                Component direct = null;
+                int directIndex = -1;
                 int directCount = 0;
-                for (int i = 0; i < components.Length; i++)
+                for (int i = 0; i < componentCount; i++)
                 {
-                    if (components[i] != null &&
-                        GetPersistentFileId(components[i]) == action.ComponentFileId &&
-                        HasI2SerializedShape(components[i]))
+                    if (!isNull(i) &&
+                        getFileId(i) == action.ComponentFileId &&
+                        isI2Shape(i))
                     {
-                        direct = components[i];
+                        directIndex = i;
                         directCount++;
                     }
                 }
 
                 if (directCount == 1)
                 {
-                    return direct;
+                    return directIndex;
                 }
 
                 int yamlSlot;
@@ -846,38 +897,41 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         action.ComponentFileId,
                         out yamlSlot) &&
                     yamlSlot >= 0 &&
-                    yamlSlot < components.Length &&
-                    components[yamlSlot] != null &&
-                    HasI2SerializedShape(components[yamlSlot]))
+                    yamlSlot < componentCount &&
+                    !isNull(yamlSlot) &&
+                    isI2Shape(yamlSlot))
                 {
-                    return components[yamlSlot];
+                    long slotId = getFileId(yamlSlot);
+                    if (slotId == 0 || slotId == action.ComponentFileId)
+                    {
+                        return yamlSlot;
+                    }
                 }
 
-                return null;
+                return -1;
             }
 
-            Component fallback = null;
+            int fallbackIndex = -1;
             int fallbackCount = 0;
-            for (int i = 0; i < components.Length; i++)
+            for (int i = 0; i < componentCount; i++)
             {
-                Component component = components[i];
-                if (component == null || !HasI2SerializedShape(component))
+                if (isNull(i) || !isI2Shape(i))
                 {
                     continue;
                 }
 
-                string term = ReadStringSerializedProperty(component, "mTerm");
+                string term = readTerm(i) ?? string.Empty;
                 if (!string.IsNullOrEmpty(action.PrimaryTerm) &&
                     !string.Equals(term, action.PrimaryTerm, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                fallback = component;
+                fallbackIndex = i;
                 fallbackCount++;
             }
 
-            return fallbackCount == 1 ? fallback : null;
+            return fallbackCount == 1 ? fallbackIndex : -1;
         }
 
         private static string ReadStringSerializedProperty(Component component, string propertyName)
@@ -976,80 +1030,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 : 0;
         }
 
-        private static HashSet<long> CollectLiveMissingSlotFileIds(
-            string assetPath,
-            GameObject instanceRoot,
-            string originalYaml)
-        {
-            HashSet<long> missingIds = new HashSet<long>();
-            if (instanceRoot == null || string.IsNullOrEmpty(originalYaml))
-            {
-                return missingIds;
-            }
-
-            GameObject assetRoot = AssetDatabase.LoadMainAssetAtPath(assetPath) as GameObject;
-            if (assetRoot == null)
-            {
-                return missingIds;
-            }
-
-            List<YamlDocumentInfo> originalDocuments = ParseYamlDocuments(originalYaml);
-            Dictionary<long, List<long>> ordersByGameObject = new Dictionary<long, List<long>>();
-            for (int i = 0; i < originalDocuments.Count; i++)
-            {
-                if (originalDocuments[i].ClassId == 1 && !ordersByGameObject.ContainsKey(originalDocuments[i].FileId))
-                {
-                    ordersByGameObject.Add(originalDocuments[i].FileId, ParseComponentOrder(originalDocuments[i].Body));
-                }
-            }
-
-            CollectLiveMissingSlotsRecursive(instanceRoot.transform, assetRoot.transform, ordersByGameObject, missingIds);
-            return missingIds;
-        }
-
-        private static void CollectLiveMissingSlotsRecursive(
-            Transform instanceTransform,
-            Transform assetTransform,
-            Dictionary<long, List<long>> ordersByGameObject,
-            HashSet<long> missingIds)
-        {
-            if (instanceTransform == null || assetTransform == null)
-            {
-                return;
-            }
-
-            long goFileId = GetPersistentFileId(assetTransform.gameObject);
-            List<long> order;
-            if (goFileId != 0 && ordersByGameObject.TryGetValue(goFileId, out order))
-            {
-                Component[] components = instanceTransform.gameObject.GetComponents<Component>();
-                if (components.Length == order.Count)
-                {
-                    for (int i = 0; i < components.Length; i++)
-                    {
-                        if (components[i] == null)
-                        {
-                            missingIds.Add(order[i]);
-                        }
-                    }
-                }
-            }
-
-            int count = Math.Min(instanceTransform.childCount, assetTransform.childCount);
-            for (int i = 0; i < count; i++)
-            {
-                CollectLiveMissingSlotsRecursive(
-                    instanceTransform.GetChild(i),
-                    assetTransform.GetChild(i),
-                    ordersByGameObject,
-                    missingIds);
-            }
-        }
-
         private static void ReinsertYamlMissingScripts(
             string assetPath,
             string originalYaml,
-            HashSet<long> liveMissingFileIds,
             HashSet<long> removedI2FileIds)
         {
             if (string.IsNullOrEmpty(originalYaml))
@@ -1063,7 +1046,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return;
             }
 
+            string updatedYaml = File.ReadAllText(fullPath);
             List<YamlDocumentInfo> originalDocuments = ParseYamlDocuments(originalYaml);
+            List<YamlDocumentInfo> updatedDocuments = ParseYamlDocuments(updatedYaml);
+
             Dictionary<long, YamlDocumentInfo> originalById = new Dictionary<long, YamlDocumentInfo>();
             for (int i = 0; i < originalDocuments.Count; i++)
             {
@@ -1073,17 +1059,30 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 }
             }
 
-            List<YamlDocumentInfo> missingDocuments = CollectMissingScriptDocuments(originalDocuments, liveMissingFileIds);
-            if (missingDocuments.Count == 0)
+            HashSet<long> updatedFileIds = new HashSet<long>();
+            HashSet<long> updatedGameObjectIds = new HashSet<long>();
+            for (int i = 0; i < updatedDocuments.Count; i++)
             {
-                return;
+                updatedFileIds.Add(updatedDocuments[i].FileId);
+                if (updatedDocuments[i].ClassId == 1)
+                {
+                    updatedGameObjectIds.Add(updatedDocuments[i].FileId);
+                }
             }
 
             Dictionary<long, List<YamlDocumentInfo>> missingByGameObject = new Dictionary<long, List<YamlDocumentInfo>>();
             List<long> gameObjectIds = new List<long>();
-            for (int i = 0; i < missingDocuments.Count; i++)
+            for (int i = 0; i < originalDocuments.Count; i++)
             {
-                YamlDocumentInfo document = missingDocuments[i];
+                YamlDocumentInfo document = originalDocuments[i];
+                if (document.ClassId != 114 ||
+                    document.GameObjectFileId == 0 ||
+                    !updatedGameObjectIds.Contains(document.GameObjectFileId) ||
+                    updatedFileIds.Contains(document.FileId))
+                {
+                    continue;
+                }
+
                 if (removedI2FileIds != null && removedI2FileIds.Contains(document.FileId))
                 {
                     continue;
@@ -1106,7 +1105,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             gameObjectIds.Sort();
-            string updatedYaml = File.ReadAllText(fullPath);
             StringBuilder additions = new StringBuilder();
             bool changed = false;
 
@@ -1161,30 +1159,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
             File.WriteAllText(fullPath, updatedYaml + additions.ToString(), new UTF8Encoding(false));
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-        }
-
-        private static List<YamlDocumentInfo> CollectMissingScriptDocuments(
-            List<YamlDocumentInfo> documents,
-            HashSet<long> liveMissingFileIds)
-        {
-            List<YamlDocumentInfo> missing = new List<YamlDocumentInfo>();
-            for (int i = 0; i < documents.Count; i++)
-            {
-                YamlDocumentInfo document = documents[i];
-                if (document.ClassId != 114 || document.GameObjectFileId == 0)
-                {
-                    continue;
-                }
-
-                bool unresolved = string.IsNullOrEmpty(document.ScriptGuid) ||
-                                  string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(document.ScriptGuid));
-                if (unresolved || (liveMissingFileIds != null && liveMissingFileIds.Contains(document.FileId)))
-                {
-                    missing.Add(document);
-                }
-            }
-
-            return missing;
         }
 
         private static string InsertComponentReferences(
@@ -1369,8 +1343,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     FileId = fileId,
                     Body = body,
                     Text = matches[i].Value,
-                    GameObjectFileId = ParseYamlFileId(body, "m_GameObject"),
-                    ScriptGuid = ParseScriptGuid(body)
+                    GameObjectFileId = ParseYamlFileId(body, "m_GameObject")
                 });
             }
 
@@ -1402,19 +1375,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 : 0;
         }
 
-        private static string ParseScriptGuid(string body)
-        {
-            if (string.IsNullOrEmpty(body))
-            {
-                return string.Empty;
-            }
-
-            Match match = Regex.Match(
-                body,
-                "(?m)^  m_Script: \\{fileID: -?\\d+, guid: (?<guid>[0-9a-fA-F]+), type: \\d+\\}");
-            return match.Success ? match.Groups["guid"].Value : string.Empty;
-        }
-
         private static string ToFullPath(string assetPath)
         {
             if (Path.IsPathRooted(assetPath))
@@ -1442,8 +1402,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
             public long FileId { get; set; }
 
             public long GameObjectFileId { get; set; }
-
-            public string ScriptGuid { get; set; } = string.Empty;
 
             public string Body { get; set; } = string.Empty;
 

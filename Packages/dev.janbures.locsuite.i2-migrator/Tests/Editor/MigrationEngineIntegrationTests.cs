@@ -874,9 +874,16 @@ namespace LocSuite.I2Migrator.Editor.Tests
             yaml +=
                 "--- !u!114 &9702\n" +
                 "MonoBehaviour:\n" +
+                "  m_ObjectHideFlags: 0\n" +
+                "  m_CorrespondingSourceObject: {fileID: 0}\n" +
+                "  m_PrefabInstance: {fileID: 0}\n" +
+                "  m_PrefabAsset: {fileID: 0}\n" +
                 "  m_GameObject: {fileID: " + targetGoId + "}\n" +
                 "  m_Enabled: 1\n" +
+                "  m_EditorHideFlags: 0\n" +
                 "  m_Script: {fileID: 9999999, guid: " + validGuid + ", type: 3}\n" +
+                "  m_Name: \n" +
+                "  m_EditorClassIdentifier: \n" +
                 "  unrelatedValue: 42\n";
             File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
             AssetDatabase.ImportAsset(prefabPath, ImportAssetOptions.ForceUpdate);
@@ -892,35 +899,150 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(afterYaml.Contains("--- !u!114 &9701"), Is.False, "Migrated I2 component must be removed.");
             Assert.That(afterYaml.Contains("--- !u!114 &9702"), Is.True,
                 "Missing script with valid file GUID and invalid script fileID must still be preserved.");
+            Assert.That(afterYaml.Contains("{fileID: 9702}"), Is.True,
+                "GameObject m_Component reference for preserved missing script 9702 must remain intact.");
         }
 
         [Test]
         public void Execute_MissingNonZeroLiveComponentFileId_DoesNotTouchSiblingWithSameTerm()
         {
-            GameObject host = new GameObject("LiveHost");
-            try
-            {
-                host.AddComponent<Text>();
-                SyntheticLocalizeBehaviour sibling = host.AddComponent<SyntheticLocalizeBehaviour>();
-                sibling.mTerm = "UI/Menu/Title";
+            long[] fileIds = { 100L, 9802L, 9803L };
+            bool[] i2Shapes = { false, true, true };
+            string[] terms = { string.Empty, "UI/Menu/Title", "UI/Menu/Title" };
 
-                PlannedComponentAction staleAction = new PlannedComponentAction
-                {
-                    AssetPath = _tempRoot + "/NonExistent.prefab",
-                    HierarchyPath = "LiveHost",
-                    ComponentFileId = 9899,
-                    PrimaryTerm = "UI/Menu/Title",
-                    ScanSource = ComponentScanSource.SerializedObject
-                };
-
-                Component resolved = ComponentMigrator.ResolveI2Component(host, staleAction, string.Empty);
-                Assert.That(resolved, Is.Null,
-                    "A non-zero ComponentFileId that no longer resolves must never fall back to another live I2 sibling sharing the same mTerm.");
-            }
-            finally
+            PlannedComponentAction staleAction = new PlannedComponentAction
             {
-                UnityEngine.Object.DestroyImmediate(host);
-            }
+                AssetPath = _tempRoot + "/NonExistent.prefab",
+                HierarchyPath = "LiveHost",
+                GameObjectFileId = 10L,
+                ComponentFileId = 9899L,
+                PrimaryTerm = "UI/Menu/Title",
+                ScanSource = ComponentScanSource.SerializedObject
+            };
+
+            int resolvedMissing = ComponentMigrator.ResolveI2ComponentIndex(
+                3,
+                delegate (int i) { return false; },
+                delegate (int i) { return fileIds[i]; },
+                delegate (int i) { return i2Shapes[i]; },
+                delegate (int i) { return terms[i]; },
+                staleAction,
+                string.Empty);
+            Assert.That(resolvedMissing, Is.EqualTo(-1),
+                "A non-zero ComponentFileId that no longer resolves must never fall back to another live I2 sibling sharing the same mTerm.");
+
+            PlannedComponentAction exactAction = new PlannedComponentAction
+            {
+                ComponentFileId = 9802L,
+                PrimaryTerm = "UI/Menu/Title"
+            };
+            int resolvedExact = ComponentMigrator.ResolveI2ComponentIndex(
+                3,
+                delegate (int i) { return false; },
+                delegate (int i) { return fileIds[i]; },
+                delegate (int i) { return i2Shapes[i]; },
+                delegate (int i) { return terms[i]; },
+                exactAction,
+                string.Empty);
+            Assert.That(resolvedExact, Is.EqualTo(1));
+
+            PlannedComponentAction zeroIdAmbiguous = new PlannedComponentAction
+            {
+                ComponentFileId = 0L,
+                PrimaryTerm = "UI/Menu/Title"
+            };
+            Assert.That(
+                ComponentMigrator.ResolveI2ComponentIndex(
+                    3,
+                    delegate (int i) { return false; },
+                    delegate (int i) { return fileIds[i]; },
+                    delegate (int i) { return i2Shapes[i]; },
+                    delegate (int i) { return terms[i]; },
+                    zeroIdAmbiguous,
+                    string.Empty),
+                Is.EqualTo(-1));
+
+            terms[2] = "UI/Menu/Subtitle";
+            Assert.That(
+                ComponentMigrator.ResolveI2ComponentIndex(
+                    3,
+                    delegate (int i) { return false; },
+                    delegate (int i) { return fileIds[i]; },
+                    delegate (int i) { return i2Shapes[i]; },
+                    delegate (int i) { return terms[i]; },
+                    zeroIdAmbiguous,
+                    string.Empty),
+                Is.EqualTo(1));
+
+            string shiftedSlotYaml =
+                "--- !u!1 &10\n" +
+                "GameObject:\n" +
+                "  m_Component:\n" +
+                "  - component: {fileID: 100}\n" +
+                "  - component: {fileID: 9899}\n" +
+                "  - component: {fileID: 9803}\n";
+            Assert.That(
+                ComponentMigrator.ResolveI2ComponentIndex(
+                    3,
+                    delegate (int i) { return false; },
+                    delegate (int i) { return fileIds[i]; },
+                    delegate (int i) { return i2Shapes[i]; },
+                    delegate (int i) { return terms[i]; },
+                    staleAction,
+                    shiftedSlotYaml),
+                Is.EqualTo(-1),
+                "A YAML slot whose live component has a different persistent fileID must never be matched.");
+
+            string siblingScenePath = _tempRoot + "/StaleNonZeroSibling.unity";
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject host = new GameObject("SiblingHost");
+            host.AddComponent<Text>();
+            EditorSceneManager.SaveScene(scene, siblingScenePath);
+
+            InjectI2Components(siblingScenePath, new[]
+            {
+                new InjectionSpec("SiblingHost", 9802, "UI/Menu/Title", string.Empty, false)
+            });
+            AssetDatabase.ImportAsset(siblingScenePath, ImportAssetOptions.ForceUpdate);
+
+            string siblingYaml = File.ReadAllText(FullPath(siblingScenePath));
+            long hostGoId = long.Parse(FindGameObjectFileId(siblingYaml, "SiblingHost"));
+
+            MigrationPlan manualPlan = new MigrationPlan();
+            manualPlan.Components.Add(new PlannedComponentAction
+            {
+                AssetPath = siblingScenePath,
+                HierarchyPath = "SiblingHost",
+                HierarchyIndexPath = "0",
+                GameObjectFileId = hostGoId,
+                ComponentFileId = 9899,
+                PrimaryTerm = "UI/Menu/Title",
+                TargetComponentType = TargetComponentKind.LegacyText,
+                TargetLocalizerType = LocalizerComponentKind.LocalizeStringEvent,
+                TargetTableName = "UI",
+                TargetEntryKey = "Menu/Title",
+                ScanSource = ComponentScanSource.SerializedObject,
+                Action = ComponentActionKind.Migrate
+            });
+
+            MigrationOptions removeOptions = CreateOptions();
+            removeOptions.RemoveI2ComponentsAfterMigration = true;
+            List<string> mutatedAssets = new List<string>();
+            List<ManualReviewItem> runtimeReviews = new List<ManualReviewItem>();
+            int modifiedComponents;
+            ComponentMigrator.MigrateComponents(
+                manualPlan,
+                removeOptions,
+                mutatedAssets,
+                runtimeReviews,
+                out modifiedComponents);
+
+            string afterSceneYaml = File.ReadAllText(FullPath(siblingScenePath));
+            Assert.That(afterSceneYaml.Contains("--- !u!114 &9802"), Is.True,
+                "A stale non-zero SerializedObject ID must not remove a sibling I2 component with the same term.");
+            Assert.That(runtimeReviews.Any(item =>
+                item.Category == ManualReviewCategory.YamlParseFallback &&
+                item.Severity == ManualReviewSeverity.Warning), Is.True);
         }
 
         private MigrationOptions CreateOptions()
