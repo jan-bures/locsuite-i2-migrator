@@ -1202,6 +1202,55 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Execute_RefusesComponentWhoseYamlTermWasClearedToEmptyAfterPreview()
+        {
+            MigrationOptions options = CreateOptions();
+            options.RemoveI2ComponentsAfterMigration = true;
+
+            MigrationResult dry = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath },
+                null);
+            Assert.That(dry.Succeeded, Is.True, string.Join("\n", dry.Errors));
+            PlannedComponentAction titleAction = dry.Plan.Components.Single(component =>
+                component.AssetPath == _prefabPath &&
+                component.PrimaryTerm == "UI/Menu/Title" &&
+                component.TargetLocalizerType == LocalizerComponentKind.LocalizeStringEvent);
+            Assert.That(titleAction.Action, Is.EqualTo(ComponentActionKind.Migrate));
+
+            string prefabFullPath = FullPath(_prefabPath);
+            string editedYaml = File.ReadAllText(prefabFullPath)
+                .Replace("mTerm: UI/Menu/Title", "mTerm:");
+            File.WriteAllText(prefabFullPath, editedYaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(_prefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            string afterYaml = File.ReadAllText(prefabFullPath);
+            Assert.That(afterYaml.Contains("--- !u!114 &9101"), Is.True,
+                "Clearing mTerm to empty in YAML after preview must keep the I2 component in place.");
+            Assert.That(result.ManualReviewItems.Any(item =>
+                item.Category == ManualReviewCategory.MissingComponentTarget &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.Details.Contains("expected 'UI/Menu/Title', found ''")), Is.True,
+                "Clearing mTerm to empty in YAML after preview must emit an ActionRequired drift review.");
+
+            GameObject contents = PrefabUtility.LoadPrefabContents(_prefabPath);
+            try
+            {
+                Transform title = FindChild(contents.transform, "MigrationTarget/Title");
+                Assert.That(title.GetComponent<LocalizeStringEvent>(), Is.Null,
+                    "No localizer may be wired when the I2 YAML term was cleared to empty after preview.");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+        }
+
+        [Test]
         public void Execute_ReportOutputDirectoryPointsAtFile_FailsBeforeWritingAssets()
         {
             Directory.CreateDirectory(_reportDirectory);

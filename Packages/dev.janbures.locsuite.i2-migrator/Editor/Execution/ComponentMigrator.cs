@@ -489,10 +489,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     continue;
                 }
 
-                Match match = Regex.Match(document.Body, "(?m)^  mTerm: (?<value>.*)$");
+                Match match = Regex.Match(document.Body, "(?m)^  mTerm:[ \\t]*(?<value>[^\\r\\n]*)$");
                 if (!match.Success)
                 {
-                    return false;
+                    // The exact MonoBehaviour document still exists, but its mTerm field is missing.
+                    // Report an empty current term so I2TermStillMatchesPlan treats this as drift
+                    // instead of allowing wiring or removal to proceed.
+                    term = string.Empty;
+                    return true;
                 }
 
                 term = UnquoteYamlScalar(match.Groups["value"].Value.Trim());

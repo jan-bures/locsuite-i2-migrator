@@ -17,7 +17,7 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 - **Idempotent Locale & StringTable upsert** — creates and updates `Locale` assets and `StringTableCollection`s (single table, top-level prefix split, or custom regex split) without duplicating entries on rerun.
 - **Scene & prefab migration** — live-component scanning plus a YAML fallback scanner finds `I2.Loc.Localize` bindings (`TMP_Text`, legacy `Text`, `Image`, `SpriteRenderer`) and surgically rewrites them to `LocalizeStringEvent` / `LocalizeSpriteEvent`.
 - **C# callsite scanner** — detects `LocalizationManager.GetTranslation(...)` and related I2 API usage in scripts and reports them as manual review items.
-- **Deterministic reports** — every run emits `migration-report.json` and `migration-report.md` (UTF-8, no BOM, LF endings) with explicit run status (`AppliedWithManualReview`, `Succeeded`, `DryRun`, `Failed`), full action list, and manual review queue.
+- **Deterministic reports** — when a report folder is configured (via CLI `--report-dir`, `MigrationOptions.ReportOutputDirectory`, or **Export reports** in the Editor window), writes `migration-report.json` and `migration-report.md` (UTF-8, no BOM, LF endings) with explicit run status (`AppliedWithManualReview`, `Succeeded`, `DryRun`, `Failed`), full action list, and manual review queue.
 - **UI Toolkit Editor window** — four-step workflow (**Window > LocSuite > I2 Migrator**): `1. Source` → `2. Preview` → `3. Migrate` → `4. Report`, featuring shared path pickers, aligned option rows, collapsed `Advanced settings`, native arrow-free step actions, and dark/light Unity Editor themes.
 - **Headless batchmode CLI** — `I2MigratorCli.RunFromCommandLine` via `-executeMethod` with `--*` flags for sources, modes, table splitting, locale maps, and review gating; exit codes `0`/`1`/`2` for CI. Ships with a PowerShell wrapper at `scripts/run-i2-migration.ps1`.
 
@@ -30,7 +30,7 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 
 ### Verification
 
-- **385 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
+- **387 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
 - Verified in Unity batchmode on Editor versions **6000.0.85f2**, **6000.3.11f1**, and **6000.6.8f1** (declared support floor: Unity **6000.0**+).
 
 [1.0.0]: https://github.com/jan-bures/locsuite-i2-migrator/releases/tag/v1.0.0

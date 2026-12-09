@@ -566,6 +566,61 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void ExternalLocalizationTableEditedAfterPreview_InvalidatesPreviewDisablesAndBlocksApply()
+        {
+            AssetDatabase.CreateFolder(_tempRoot, "ExternalTables");
+            string externalFolder = _tempRoot + "/ExternalTables";
+
+            SharedTableData shared = ScriptableObject.CreateInstance<SharedTableData>();
+            shared.TableCollectionName = "UI";
+            shared.AddKey("Menu/Play");
+            AssetDatabase.CreateAsset(shared, externalFolder + "/UI Shared Data.asset");
+
+            StringTable table = ScriptableObject.CreateInstance<StringTable>();
+            table.SharedData = shared;
+            table.LocaleIdentifier = new LocaleIdentifier("en");
+            table.AddEntry("Menu/Play", "OldPlay");
+            AssetDatabase.CreateAsset(table, externalFolder + "/UI_en.asset");
+            AssetDatabase.SaveAssets();
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+
+            table.AddEntry("Menu/Play", "EditedOutsideOutput");
+            EditorUtility.SetDirty(table);
+            AssetDatabase.SaveAssets();
+
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False,
+                "Editing a reused StringTable outside OutputDirectory after preview must invalidate the reviewed plan.");
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            StringAssert.Contains("Destination Localization asset", window.rootVisualElement.Q<Label>("preview-freshness-details").text);
+
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null, "Apply must remain blocked when an external StringTable changed after preview.");
+
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+
+            Locale externalLocale = Locale.CreateLocale(new LocaleIdentifier("fr"));
+            AssetDatabase.CreateAsset(externalLocale, externalFolder + "/ExternalFrLocale.asset");
+            AssetDatabase.SaveAssets();
+
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False,
+                "Adding a Locale asset outside OutputDirectory after preview must invalidate the reviewed plan.");
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            window.ApplyReviewedPlan();
+            Assert.That(window.LastExecutionResult, Is.Null);
+        }
+
+        [Test]
         public void WorkflowChrome_StepPillsFootersAdvancedFoldoutAndNarrowWidthInvariants_ArePresent()
         {
             I2MigratorWindow window = OpenWindow();

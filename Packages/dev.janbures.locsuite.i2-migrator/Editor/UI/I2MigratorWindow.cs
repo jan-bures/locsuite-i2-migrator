@@ -2816,6 +2816,37 @@ namespace LocSuite.I2Migrator.Editor.UI
                     : settingsPath.Replace('\\', '/'));
             }
 
+            string[] localizationFilters =
+            {
+                "t:LocalizationSettings",
+                "t:Locale",
+                "t:StringTableCollection",
+                "t:StringTable",
+                "t:AssetTableCollection",
+                "t:AssetTable",
+                "t:SharedTableData"
+            };
+            for (int filterIndex = 0; filterIndex < localizationFilters.Length; filterIndex++)
+            {
+                string[] guids = AssetDatabase.FindAssets(localizationFilters[filterIndex]);
+                if (guids == null)
+                {
+                    continue;
+                }
+
+                for (int guidIndex = 0; guidIndex < guids.Length; guidIndex++)
+                {
+                    string assetPath = AssetDatabase.GUIDToAssetPath(guids[guidIndex]);
+                    string canonicalAssetPath;
+                    if (!string.IsNullOrEmpty(assetPath) &&
+                        string.Equals(Path.GetExtension(assetPath), ".asset", StringComparison.OrdinalIgnoreCase) &&
+                        IsCanonicalProjectAssetsPath(assetPath, out canonicalAssetPath))
+                    {
+                        paths.Add(canonicalAssetPath);
+                    }
+                }
+            }
+
             return new List<string>(paths);
         }
 
