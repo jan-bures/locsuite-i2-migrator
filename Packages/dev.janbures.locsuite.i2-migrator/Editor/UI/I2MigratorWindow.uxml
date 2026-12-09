@@ -1,0 +1,123 @@
+<UXML xmlns="UnityEngine.UIElements">
+    <VisualElement name="locsuite-root" class="locsuite-root">
+        <VisualElement name="header" class="locsuite-header">
+            <Label name="window-title" text="LocSuite I2 Migrator" class="locsuite-title" />
+            <Label name="window-subtitle" text="Move I2 Localization content into Unity Localization with a reviewed plan." class="locsuite-subtitle" />
+        </VisualElement>
+
+        <VisualElement name="step-indicator" class="locsuite-step-indicator">
+            <Button name="step-source-button" text="1  Source" class="locsuite-step-pill" />
+            <Button name="step-preview-button" text="2  Preview" class="locsuite-step-pill" />
+            <Button name="step-migrate-button" text="3  Migrate" class="locsuite-step-pill" />
+            <Button name="step-report-button" text="4  Report" class="locsuite-step-pill" />
+        </VisualElement>
+
+        <VisualElement name="workflow-content" class="locsuite-workflow-content">
+            <ScrollView name="source-step-panel" class="locsuite-step-panel">
+                <VisualElement name="sources-card" class="locsuite-card">
+                    <Label text="I2 sources" class="locsuite-card-title" />
+                    <Label text="Add I2 language assets, prefabs, scenes, or CSV/TSV exports in the order they should be merged." class="locsuite-help-text" />
+                    <VisualElement class="locsuite-button-row">
+                        <Button name="browse-source-button" text="Browse..." class="locsuite-secondary-button" />
+                        <Button name="clear-sources-button" text="Clear" class="locsuite-secondary-button" />
+                    </VisualElement>
+                    <VisualElement class="locsuite-inline-add-row">
+                        <TextField name="manual-source-path-field" label="Path" class="locsuite-grow-field" />
+                        <Button name="add-source-path-button" text="Add" class="locsuite-secondary-button" />
+                    </VisualElement>
+                    <ScrollView name="source-list-scroll" class="locsuite-list-scroll">
+                        <VisualElement name="source-list-container" class="locsuite-list-container" />
+                    </ScrollView>
+                    <Label name="source-empty-label" text="No sources added yet." class="locsuite-empty-label" />
+                </VisualElement>
+
+                <VisualElement name="options-card" class="locsuite-card">
+                    <Label text="Migration options" class="locsuite-card-title" />
+                    <TextField name="output-directory-field" label="Unity output folder" tooltip="Project-relative folder for generated Localization Settings, locales, and string tables." />
+                    <TextField name="report-output-directory-field" label="Report folder" tooltip="Folder for migration-report.json and migration-report.md. Absolute paths and project-relative paths are supported." />
+                    <DropdownField name="split-strategy-field" label="Table split" />
+                    <TextField name="default-table-name-field" label="Default table name" />
+                    <TextField name="custom-table-regex-field" label="Custom table regex" />
+                    <TextField name="asset-search-roots-field" label="Asset search roots" tooltip="Comma-separated project-relative folders scanned for scenes, prefabs, and scripts." />
+
+                    <Toggle name="convert-parameters-toggle" label="Convert parameters to Smart Strings" />
+                    <Toggle name="preserve-existing-toggle" label="Preserve existing entries on rerun" />
+                    <Toggle name="remove-i2-components-toggle" label="Remove I2 components after migration" />
+                    <Label name="remove-i2-warning" class="locsuite-warning-text" />
+                    <Toggle name="include-disabled-languages-toggle" label="Include disabled languages" />
+                    <Toggle name="scan-scenes-prefabs-toggle" label="Scan scenes and prefabs" />
+                    <Toggle name="scan-csharp-scripts-toggle" label="Scan C# scripts" />
+                </VisualElement>
+
+                <VisualElement name="locale-overrides-card" class="locsuite-card">
+                    <Label text="Locale code overrides" class="locsuite-card-title" />
+                    <Label text="Map I2 language codes to Unity locale codes when the automatic mapping is not right." class="locsuite-help-text" />
+                    <VisualElement name="locale-overrides-container" class="locsuite-list-container" />
+                    <VisualElement class="locsuite-inline-add-row">
+                        <TextField name="new-i2-code-field" label="I2 code" class="locsuite-code-field" />
+                        <TextField name="new-unity-code-field" label="Unity code" class="locsuite-code-field" />
+                        <Button name="add-locale-override-button" text="Add" class="locsuite-secondary-button" />
+                    </VisualElement>
+                </VisualElement>
+            </ScrollView>
+
+            <ScrollView name="preview-step-panel" class="locsuite-step-panel">
+                <VisualElement class="locsuite-card">
+                    <Label text="Dry-run preview" class="locsuite-card-title" />
+                    <Label text="Preview is read-only. Review the exact plan before anything in the project changes." class="locsuite-help-text" />
+                    <VisualElement class="locsuite-button-row">
+                        <Button name="run-dry-run-button" text="Run Dry-Run Preview" class="locsuite-primary-button" />
+                        <Label name="preview-status-label" text="No preview has run yet." class="locsuite-status-label" />
+                    </VisualElement>
+                    <Label name="preview-summary-text" class="locsuite-summary-text" />
+                </VisualElement>
+
+                <VisualElement class="locsuite-card">
+                    <Label text="Planned actions" class="locsuite-card-title" />
+                    <ScrollView name="preview-actions-scroll" class="locsuite-preview-scroll">
+                        <Label name="preview-actions-text" class="locsuite-mono-text" />
+                    </ScrollView>
+                </VisualElement>
+
+                <VisualElement class="locsuite-card">
+                    <Label text="Manual review" class="locsuite-card-title" />
+                    <ScrollView name="preview-review-scroll" class="locsuite-preview-scroll">
+                        <VisualElement name="preview-review-list" class="locsuite-review-list" />
+                    </ScrollView>
+                </VisualElement>
+            </ScrollView>
+
+            <ScrollView name="migrate-step-panel" class="locsuite-step-panel">
+                <VisualElement class="locsuite-card">
+                    <Label text="Apply the reviewed plan" class="locsuite-card-title" />
+                    <Label text="Migration applies the exact dry-run plan you reviewed. It never plans again behind your back." class="locsuite-help-text" />
+                    <Label name="preview-freshness-badge" text="Stale — Re-run Dry-Run Preview" class="locsuite-badge locsuite-badge-stale" />
+                    <Label name="preview-freshness-details" class="locsuite-help-text" />
+                    <Button name="apply-reviewed-plan-button" text="Apply Reviewed Plan" class="locsuite-primary-button" />
+                </VisualElement>
+            </ScrollView>
+
+            <ScrollView name="report-step-panel" class="locsuite-step-panel">
+                <VisualElement class="locsuite-card">
+                    <Label text="Migration report" class="locsuite-card-title" />
+                    <Label name="report-status-badge" text="No run yet" class="locsuite-badge" />
+                    <Label name="report-summary-text" class="locsuite-summary-text" />
+                    <Label name="report-errors-text" class="locsuite-error-text" />
+                    <Label name="report-paths-text" class="locsuite-mono-text" />
+                    <VisualElement class="locsuite-button-row">
+                        <Button name="export-reports-button" text="Export Reports" class="locsuite-primary-button" />
+                        <Button name="reveal-report-folder-button" text="Reveal Report Folder" class="locsuite-secondary-button" />
+                    </VisualElement>
+                    <Label name="export-status-label" class="locsuite-status-label" />
+                </VisualElement>
+
+                <VisualElement class="locsuite-card">
+                    <Label text="Manual review" class="locsuite-card-title" />
+                    <ScrollView name="report-review-scroll" class="locsuite-preview-scroll">
+                        <VisualElement name="report-review-list" class="locsuite-review-list" />
+                    </ScrollView>
+                </VisualElement>
+            </ScrollView>
+        </VisualElement>
+    </VisualElement>
+</UXML>
