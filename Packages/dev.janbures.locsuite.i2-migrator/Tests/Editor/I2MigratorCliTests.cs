@@ -313,8 +313,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
             AssertInvalid(new[] { "--bogus", "--source", "a.csv" }, "Unknown argument");
             AssertInvalid(new string[0], "--source");
             AssertInvalid(new[] { "--mode", "execute" }, "--source");
-            AssertInvalid(new[] { "--source" }, "Missing value");
-            AssertInvalid(new[] { "--source", "--mode", "execute" }, "Missing value");
+            AssertInvalid(new[] { "--source" }, "Missing or empty value");
+            AssertInvalid(new[] { "--source", "--mode", "execute" }, "Missing or empty value");
             AssertInvalid(new[] { "--source", "a.csv", "--mode", "bogus" }, "Invalid --mode");
             AssertInvalid(new[] { "--source", "a.csv", "--split", "bogus" }, "Invalid --split");
             AssertInvalid(new[] { "--source", "a.csv", "--locale-map", "noequals" }, "Invalid --locale-map");
