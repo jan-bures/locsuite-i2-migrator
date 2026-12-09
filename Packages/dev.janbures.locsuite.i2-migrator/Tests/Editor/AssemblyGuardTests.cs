@@ -17,7 +17,6 @@ namespace LocSuite.I2Migrator.Editor.Tests
     public sealed class AssemblyGuardTests
     {
         private const string EditorAssemblyName = "LocSuite.I2Migrator.Editor";
-        private const string PackageRootRelative = "Packages/dev.janbures.locsuite.i2-migrator";
 
         [Test]
         public void EditorAssembly_IsLoaded()
@@ -36,8 +35,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             foreach (AssemblyName reference in assembly.GetReferencedAssemblies())
             {
                 string name = reference.Name ?? string.Empty;
-                if (name.StartsWith("I2", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "I2Localization", StringComparison.OrdinalIgnoreCase))
+                if (IsI2AssemblyName(name))
                 {
                     offenders.Add(name);
                 }
@@ -68,11 +66,33 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void NoLocSuiteType_IsRegisteredOnEditorApplicationUpdate_DetectsTemporarySubscription()
+        {
+            // Positive control: prove the reflection inspector actually sees
+            // EditorApplication.update subscribers at runtime before trusting
+            // the negative guard above.
+            EditorApplication.update += OnTemporaryUpdateProbe;
+            try
+            {
+                bool detected = GetEditorUpdateCallbacks().Any(callback =>
+                    callback.Method != null &&
+                    callback.Method.Name == nameof(OnTemporaryUpdateProbe) &&
+                    callback.Method.DeclaringType == typeof(AssemblyGuardTests));
+
+                Assert.IsTrue(detected,
+                    "Reflection over EditorApplication.update did not detect a temporary subscription; " +
+                    "the idle-polling guard cannot be trusted.");
+            }
+            finally
+            {
+                EditorApplication.update -= OnTemporaryUpdateProbe;
+            }
+        }
+
+        [Test]
         public void AllPackageAsmdefs_AreEditorOnly()
         {
             string packageRoot = ResolvePackageRoot();
-            Assert.IsTrue(Directory.Exists(packageRoot),
-                "Package directory not found: " + packageRoot);
 
             string[] asmdefPaths = Directory.GetFiles(packageRoot, "*.asmdef", SearchOption.AllDirectories);
             Assert.IsNotEmpty(asmdefPaths, "No .asmdef files found under " + packageRoot);
@@ -102,6 +122,78 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 "asmdef for '" + EditorAssemblyName + "' was not found under " + packageRoot);
         }
 
+        [Test]
+        public void AllPackageSources_CompileOnlyIntoEditorAssemblies()
+        {
+            Assembly editorAssembly = FindAssembly(EditorAssemblyName);
+            Assert.NotNull(editorAssembly, "Assembly '" + EditorAssemblyName + "' is not loaded.");
+
+            string packageRoot = ResolvePackageRoot();
+            string packagePrefix = packageRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                   + Path.DirectorySeparatorChar;
+
+            foreach (UnityEditor.Compilation.AssembliesType assembliesType in new[]
+                     {
+                         UnityEditor.Compilation.AssembliesType.Player,
+                         UnityEditor.Compilation.AssembliesType.PlayerWithoutTestAssemblies
+                     })
+            {
+                foreach (UnityEditor.Compilation.Assembly assembly in
+                         UnityEditor.Compilation.CompilationPipeline.GetAssemblies(assembliesType))
+                {
+                    foreach (string sourceFile in assembly.sourceFiles)
+                    {
+                        string fullPath = Path.GetFullPath(sourceFile);
+                        Assert.IsFalse(
+                            fullPath.StartsWith(packagePrefix, StringComparison.OrdinalIgnoreCase),
+                            "Player assembly '" + assembly.name + "' (" + assembliesType +
+                            ") compiles package source file '" + sourceFile +
+                            "'; package code must be Editor-only.");
+                    }
+                }
+            }
+
+            UnityEditor.Compilation.Assembly editorCompilation =
+                UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor)
+                    .FirstOrDefault(a => string.Equals(a.name, EditorAssemblyName, StringComparison.Ordinal));
+            Assert.NotNull(editorCompilation,
+                "CompilationPipeline did not report assembly '" + EditorAssemblyName + "' for the Editor.");
+
+            List<string> referenceNames = new List<string>();
+            foreach (UnityEditor.Compilation.Assembly reference in editorCompilation.assemblyReferences)
+            {
+                if (reference != null && reference.name != null)
+                {
+                    referenceNames.Add(reference.name);
+                }
+            }
+            foreach (string compiledReference in editorCompilation.compiledAssemblyReferences)
+            {
+                if (compiledReference != null)
+                {
+                    referenceNames.Add(compiledReference);
+                }
+            }
+
+            List<string> i2References = referenceNames
+                .Where(IsI2AssemblyName)
+                .ToList();
+            Assert.IsEmpty(i2References,
+                "Assembly '" + EditorAssemblyName + "' references I2 assemblies via CompilationPipeline: " +
+                string.Join(", ", i2References));
+        }
+
+        private static void OnTemporaryUpdateProbe()
+        {
+        }
+
+        private static bool IsI2AssemblyName(string name)
+        {
+            return name != null &&
+                   (name.StartsWith("I2", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "I2Localization", StringComparison.OrdinalIgnoreCase));
+        }
+
         private static Assembly FindAssembly(string name)
         {
             Assembly assembly = AppDomain.CurrentDomain.GetAssemblies()
@@ -123,6 +215,13 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
         private static IEnumerable<Delegate> GetEditorUpdateCallbacks()
         {
+            FieldInfo field = FindEditorUpdateField();
+            Delegate del = field.GetValue(null) as Delegate;
+            return del != null ? del.GetInvocationList() : Enumerable.Empty<Delegate>();
+        }
+
+        private static FieldInfo FindEditorUpdateField()
+        {
             const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
             FieldInfo field = typeof(EditorApplication).GetField("update", flags) ??
                               typeof(EditorApplication).GetField("<update>k__BackingField", flags);
@@ -133,19 +232,27 @@ namespace LocSuite.I2Migrator.Editor.Tests
                                          f.Name.IndexOf("update", StringComparison.OrdinalIgnoreCase) >= 0);
             }
 
-            Delegate del = field != null ? field.GetValue(null) as Delegate : null;
-            return del != null ? del.GetInvocationList() : Enumerable.Empty<Delegate>();
+            Assert.IsNotNull(field,
+                "Could not locate the EditorApplication.update backing field via reflection; " +
+                "the idle-polling guard cannot verify subscriptions.");
+            return field;
         }
 
         private static string ResolvePackageRoot()
         {
-            string packageRoot = Path.GetFullPath(PackageRootRelative);
-            if (!Directory.Exists(packageRoot))
-            {
-                packageRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", PackageRootRelative));
-            }
+            Assembly editorAssembly = FindAssembly(EditorAssemblyName);
+            Assert.NotNull(editorAssembly,
+                "Assembly '" + EditorAssemblyName + "' is not loaded; cannot resolve package root.");
 
-            return packageRoot;
+            UnityEditor.PackageManager.PackageInfo packageInfo =
+                UnityEditor.PackageManager.PackageInfo.FindForAssembly(editorAssembly);
+            Assert.NotNull(packageInfo,
+                "PackageInfo.FindForAssembly returned null for assembly '" + EditorAssemblyName +
+                "'; the package root cannot be verified.");
+            Assert.IsTrue(Directory.Exists(packageInfo.resolvedPath),
+                "Package resolvedPath does not exist: " + packageInfo.resolvedPath);
+
+            return packageInfo.resolvedPath;
         }
 
         private static AsmdefDescriptor ParseAsmdef(string path)

@@ -29,10 +29,10 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 Add via UPM (`package.json` or Git URL):
 
 ```json
-"dev.janbures.locsuite.i2-migrator": "https://github.com/jan-bures/locsuite-i2-migrator.git"
+"dev.janbures.locsuite.i2-migrator": "https://github.com/jan-bures/locsuite-i2-migrator.git?path=/Packages/dev.janbures.locsuite.i2-migrator"
 ```
 
-Then open **Window > LocSuite > I2 Migrator** (UI Toolkit) or use the headless batchmode entry point for CI.
+The UI Toolkit Editor window (**Window > LocSuite > I2 Migrator**) and the headless batchmode CLI entry point are upcoming (planned for M3) and are not part of this package yet. This milestone provides the Editor-only package scaffold, the clean-room I2 data model, the Unity YAML and CSV/TSV parsers, and the Smart String parameter converter.
 
 ## Footprint
 

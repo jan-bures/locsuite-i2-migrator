@@ -13,11 +13,25 @@
          errors and for warnings/errors referencing this package.
       4. Prints a per-version summary table.
 
-    The script exits non-zero if any Unity run fails, produces no tests,
-    reports failed tests, emits compiler errors, or emits package warnings.
+    -UnityVersions accepts a PowerShell array or a single comma/semicolon
+    delimited string, so both of these forms work:
+
+        -UnityVersions @("6000.3.11f1", "6000.6.8f1")   # in-shell array
+        -UnityVersions "6000.3.11f1,6000.6.8f1"        # powershell -File friendly
+
+    A run only passes when the NUnit XML reports result "Passed", at least one
+    passing test, zero failed tests, a clean package test suite, a readable
+    Editor log, and no compiler or package warnings/errors.
+
+    Use -EvaluateOnly with -XmlPath/-LogPath/-UnityExitCode to push a saved
+    NUnit XML + Editor log pair through the same pass/fail gate without
+    launching Unity (used by the gate self-checks).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/run-unity-tests.ps1
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts/run-unity-tests.ps1 -UnityVersions "6000.3.11f1,6000.6.8f1"
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/run-unity-tests.ps1 -UnityVersions 6000.3.11f1 -TestFilter AssemblyGuardTests
@@ -27,32 +41,36 @@ param(
     [string[]]$UnityVersions = @("6000.3.11f1", "6000.6.8f1"),
     [string]$TestFilter = "",
     [string]$ResultsDir = "TestProject/TestResults",
-    [switch]$FailOnAnyWarning
+    [switch]$FailOnAnyWarning,
+    [switch]$EvaluateOnly,
+    [string]$XmlPath = "",
+    [string]$LogPath = "",
+    [int]$UnityExitCode = 0
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# Flatten comma/semicolon delimited entries so both in-shell arrays and
+# `powershell -File ... -UnityVersions "a,b"` (which binds as one element)
+# produce the same version list.
+$normalizedVersions = New-Object System.Collections.Generic.List[string]
+foreach ($entry in @($UnityVersions)) {
+    if ($null -eq $entry) { continue }
+    foreach ($piece in ($entry -split '[,;]')) {
+        $trimmed = $piece.Trim()
+        if ($trimmed -ne "") {
+            $normalizedVersions.Add($trimmed)
+        }
+    }
+}
+$UnityVersions = $normalizedVersions.ToArray()
+
 if ($UnityVersions.Count -eq 0) {
-    throw "No Unity versions specified. Pass -UnityVersions."
+    throw "No Unity versions specified. Pass -UnityVersions (e.g. -UnityVersions `"6000.3.11f1,6000.6.8f1`")."
 }
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$projectPath = Join-Path $repoRoot "TestProject"
-$projectVersionPath = Join-Path $projectPath "ProjectSettings\ProjectVersion.txt"
-
-if ([System.IO.Path]::IsPathRooted($ResultsDir)) {
-    $resultsDirFull = $ResultsDir
-} else {
-    $resultsDirFull = Join-Path $repoRoot $ResultsDir
-}
-
-# Back up ProjectVersion.txt so the multi-version loop leaves it untouched.
-$hadProjectVersionFile = Test-Path -LiteralPath $projectVersionPath
-$originalProjectVersion = $null
-if ($hadProjectVersionFile) {
-    $originalProjectVersion = [System.IO.File]::ReadAllText($projectVersionPath)
-}
 
 function Get-XmlAttributeAsInt {
     param($Node, [string]$Name)
@@ -71,6 +89,217 @@ function Get-DedupedLineCount {
         if ($null -ne $line) { [void]$set.Add($line) }
     }
     return $set.Count
+}
+
+function Invoke-TestRunEvaluation {
+    <#
+    .SYNOPSIS
+        Evaluates one Unity EditMode run from its NUnit XML results and Editor
+        log, returning a verdict object. This is the single pass/fail gate used
+        both by the per-version loop and by -EvaluateOnly self-checks.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$XmlPath,
+        [Parameter(Mandatory = $true)][string]$LogPath,
+        [int]$UnityExitCode = 0,
+        [string]$TestFilter = "",
+        [switch]$FailOnAnyWarning
+    )
+
+    # --- Parse NUnit XML results ---
+    $xmlMissing = $false
+    $total = 0
+    $passed = 0
+    $failedCount = 0
+    $skipped = 0
+    $inconclusive = 0
+    $runResult = ""
+    $packageSuitePassed = -1
+    $packageSuiteFailed = -1
+    $packageSuiteMissing = $false
+    $failedTestDetails = New-Object System.Collections.Generic.List[string]
+
+    if (Test-Path -LiteralPath $XmlPath) {
+        try {
+            [xml]$xml = Get-Content -LiteralPath $XmlPath -Raw -Encoding UTF8
+            $testRun = $xml.SelectSingleNode("/test-run")
+            if ($null -eq $testRun) {
+                $xmlMissing = $true
+            } else {
+                $total = Get-XmlAttributeAsInt -Node $testRun -Name "total"
+                $passed = Get-XmlAttributeAsInt -Node $testRun -Name "passed"
+                $failedCount = Get-XmlAttributeAsInt -Node $testRun -Name "failed"
+                $skipped = Get-XmlAttributeAsInt -Node $testRun -Name "skipped"
+                $inconclusive = Get-XmlAttributeAsInt -Node $testRun -Name "inconclusive"
+                $runResult = $testRun.GetAttribute("result")
+                if ($runResult -eq "") { $runResult = "Unknown" }
+
+                $packageSuiteNode = $xml.SelectSingleNode("//*[local-name()='test-suite' and @type='Assembly' and @name='LocSuite.I2Migrator.Editor.Tests.dll']")
+                if ($null -eq $packageSuiteNode) {
+                    $packageSuiteMissing = $true
+                } else {
+                    $packageSuitePassed = Get-XmlAttributeAsInt -Node $packageSuiteNode -Name "passed"
+                    $packageSuiteFailed = Get-XmlAttributeAsInt -Node $packageSuiteNode -Name "failed"
+                }
+
+                $failedNodes = $xml.SelectNodes("//*[local-name()='test-case' and @result='Failed']")
+                foreach ($failedNode in $failedNodes) {
+                    $name = $failedNode.GetAttribute("fullname")
+                    if ($name -eq "") { $name = $failedNode.GetAttribute("name") }
+                    $message = ""
+                    $messageNode = $failedNode.SelectSingleNode("./*[local-name()='failure']/*[local-name()='message']")
+                    if ($null -ne $messageNode) {
+                        $message = ($messageNode.InnerText -replace "\s+", " ").Trim()
+                    }
+                    $failedTestDetails.Add($name + " :: " + $message)
+                }
+            }
+        } catch {
+            $xmlMissing = $true
+            Write-Warning "Could not parse test results XML '$XmlPath': $($_.Exception.Message)"
+        }
+    } else {
+        $xmlMissing = $true
+    }
+
+    # --- Scan the Editor log for diagnostics ---
+    $logMissing = $false
+    $logUnreadable = $false
+    $compilerErrorLines = New-Object System.Collections.Generic.List[string]
+    $compilerWarningLines = New-Object System.Collections.Generic.List[string]
+    $genericErrorLines = New-Object System.Collections.Generic.List[string]
+    $genericWarningLines = New-Object System.Collections.Generic.List[string]
+
+    if (Test-Path -LiteralPath $LogPath) {
+        try {
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'error CS\d+')) {
+                $compilerErrorLines.Add($match.Line)
+            }
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'warning CS\d+')) {
+                $compilerWarningLines.Add($match.Line)
+            }
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'error:')) {
+                $genericErrorLines.Add($match.Line)
+            }
+            foreach ($match in @(Select-String -LiteralPath $LogPath -Pattern 'warning:')) {
+                $genericWarningLines.Add($match.Line)
+            }
+        } catch {
+            $logUnreadable = $true
+            Write-Warning "Could not read Unity log file '$LogPath': $($_.Exception.Message)"
+        }
+    } else {
+        $logMissing = $true
+    }
+
+    $packagePattern = 'dev\.janbures\.locsuite\.i2-migrator|LocSuite\.I2Migrator'
+    $allDiagnosticLines = @($compilerErrorLines) + @($compilerWarningLines) +
+                          @($genericErrorLines) + @($genericWarningLines)
+    $packageErrorLines = @($allDiagnosticLines | Where-Object { $_ -match 'error' -and $_ -match $packagePattern })
+    $packageWarningLines = @($allDiagnosticLines | Where-Object { $_ -match 'warning' -and $_ -match $packagePattern })
+
+    $compilerErrorCount = Get-DedupedLineCount -Lines (@($compilerErrorLines) + $packageErrorLines)
+    $packageWarningCount = Get-DedupedLineCount -Lines $packageWarningLines
+    $anyWarningCount = Get-DedupedLineCount -Lines (@($compilerWarningLines) + @($genericWarningLines) + $packageWarningLines)
+
+    # --- Evaluate pass/fail ---
+    $runPassed = [string]::Equals($runResult, "Passed", [System.StringComparison]::OrdinalIgnoreCase)
+    $status = "PASS"
+    $reasons = New-Object System.Collections.Generic.List[string]
+    if ($UnityExitCode -ne 0) { $reasons.Add("Unity exit code $UnityExitCode") }
+    if ($xmlMissing) {
+        $reasons.Add("missing or unparseable test results XML")
+    } else {
+        if (-not $runPassed) {
+            $reasons.Add("test run result was '$runResult' (expected 'Passed')")
+        }
+        if ($total -eq 0) { $reasons.Add("no tests ran (total = 0)") }
+        if ($passed -le 0) { $reasons.Add("no tests passed (passed = $passed)") }
+        if ($failedCount -gt 0) { $reasons.Add("$failedCount failed test(s)") }
+        if ($TestFilter -eq "") {
+            if ($packageSuiteMissing) {
+                $reasons.Add("test suite 'LocSuite.I2Migrator.Editor.Tests.dll' not found in results XML")
+            } else {
+                if ($packageSuitePassed -le 0) {
+                    $reasons.Add("package test suite reported $packageSuitePassed passed test(s)")
+                }
+                if ($packageSuiteFailed -gt 0) {
+                    $reasons.Add("package test suite reported $packageSuiteFailed failed test(s)")
+                }
+            }
+        }
+    }
+    if ($logMissing) { $reasons.Add("missing Unity log file: $LogPath") }
+    if ($logUnreadable) { $reasons.Add("could not read Unity log file: $LogPath") }
+    if ($compilerErrorCount -gt 0) { $reasons.Add("$compilerErrorCount compiler error(s) in log") }
+    if ($packageWarningCount -gt 0) { $reasons.Add("$packageWarningCount package warning/error line(s) in log") }
+    if ($FailOnAnyWarning -and $anyWarningCount -gt 0) { $reasons.Add("$anyWarningCount warning line(s) in log (-FailOnAnyWarning)") }
+
+    if ($reasons.Count -gt 0) {
+        $status = "FAIL"
+    }
+
+    return [pscustomobject]@{
+        XmlMissing          = $xmlMissing
+        Total               = $total
+        Passed              = $passed
+        Failed              = $failedCount
+        Skipped             = $skipped
+        Inconclusive        = $inconclusive
+        RunResult           = $runResult
+        PackageSuitePassed  = $packageSuitePassed
+        PackageSuiteFailed  = $packageSuiteFailed
+        PackageSuiteMissing = $packageSuiteMissing
+        LogMissing          = $logMissing
+        LogUnreadable       = $logUnreadable
+        FailedTestDetails   = $failedTestDetails
+        CompilerErrorCount  = $compilerErrorCount
+        PackageWarningCount = $packageWarningCount
+        AnyWarningCount     = $anyWarningCount
+        Status              = $status
+        Reasons             = $reasons
+    }
+}
+
+if ($EvaluateOnly) {
+    if ($XmlPath -eq "" -or $LogPath -eq "") {
+        throw "-EvaluateOnly requires -XmlPath and -LogPath."
+    }
+
+    Write-Host "Parsed -UnityVersions: $($UnityVersions -join ', ')"
+    $eval = Invoke-TestRunEvaluation -XmlPath $XmlPath -LogPath $LogPath -UnityExitCode $UnityExitCode -TestFilter $TestFilter -FailOnAnyWarning:$FailOnAnyWarning
+
+    foreach ($detail in $eval.FailedTestDetails) {
+        Write-Host "    FAILED TEST: $detail" -ForegroundColor Red
+    }
+    foreach ($reason in $eval.Reasons) {
+        Write-Host "    - $reason" -ForegroundColor Yellow
+    }
+    Write-Host ("    Result: {0} | {1} passed, {2} failed, {3} skipped, {4} inconclusive (total {5})" -f `
+        $eval.RunResult, $eval.Passed, $eval.Failed, $eval.Skipped, $eval.Inconclusive, $eval.Total)
+
+    if ($eval.Status -eq "FAIL") {
+        Write-Host "GATE: FAIL" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "GATE: PASS" -ForegroundColor Green
+    exit 0
+}
+
+$projectPath = Join-Path $repoRoot "TestProject"
+$projectVersionPath = Join-Path $projectPath "ProjectSettings\ProjectVersion.txt"
+
+if ([System.IO.Path]::IsPathRooted($ResultsDir)) {
+    $resultsDirFull = $ResultsDir
+} else {
+    $resultsDirFull = Join-Path $repoRoot $ResultsDir
+}
+
+# Back up ProjectVersion.txt so the multi-version loop leaves it untouched.
+$hadProjectVersionFile = Test-Path -LiteralPath $projectVersionPath
+$originalProjectVersion = $null
+if ($hadProjectVersionFile) {
+    $originalProjectVersion = [System.IO.File]::ReadAllText($projectVersionPath)
 }
 
 $summaryRows = New-Object System.Collections.Generic.List[object]
@@ -105,125 +334,43 @@ try {
         Write-Host "    Project: $projectPath"
         Write-Host "    Results: $xmlPath"
 
-        $process = Start-Process -FilePath $unityExe -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+        # NOTE: do not use Start-Process -Wait here. In Windows PowerShell 5.1
+        # -Wait also waits for descendant processes, and Unity leaves its Roslyn
+        # VBCSCompiler server (dotnet.exe) running after exit, which would hang
+        # the script forever. Process.WaitForExit() waits for Unity.exe only.
+        # -NoNewWindow is also avoided: in PS 5.1 it yields a Process object
+        # whose ExitCode stays null after exit. Unity runs -batchmode
+        # -nographics, so no window is created either way.
+        $process = Start-Process -FilePath $unityExe -ArgumentList $unityArgs -PassThru
+        $process.WaitForExit()
         $exitCode = $process.ExitCode
         Write-Host "    Exit code: $exitCode"
 
-        # --- Parse NUnit XML results ---
-        $xmlMissing = $false
-        $total = 0
-        $passed = 0
-        $failedCount = 0
-        $skipped = 0
-        $inconclusive = 0
-        $runResult = ""
-        $failedTestDetails = New-Object System.Collections.Generic.List[string]
+        $verdict = Invoke-TestRunEvaluation -XmlPath $xmlPath -LogPath $logPath -UnityExitCode $exitCode -TestFilter $TestFilter -FailOnAnyWarning:$FailOnAnyWarning
 
-        if (Test-Path -LiteralPath $xmlPath) {
-            try {
-                [xml]$xml = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
-                $testRun = $xml.SelectSingleNode("/test-run")
-                if ($null -eq $testRun) {
-                    $xmlMissing = $true
-                } else {
-                    $total = Get-XmlAttributeAsInt -Node $testRun -Name "total"
-                    $passed = Get-XmlAttributeAsInt -Node $testRun -Name "passed"
-                    $failedCount = Get-XmlAttributeAsInt -Node $testRun -Name "failed"
-                    $skipped = Get-XmlAttributeAsInt -Node $testRun -Name "skipped"
-                    $inconclusive = Get-XmlAttributeAsInt -Node $testRun -Name "inconclusive"
-                    $runResult = $testRun.GetAttribute("result")
-                    if ($runResult -eq "") { $runResult = "Unknown" }
-
-                    $failedNodes = $xml.SelectNodes("//*[local-name()='test-case' and @result='Failed']")
-                    foreach ($failedNode in $failedNodes) {
-                        $name = $failedNode.GetAttribute("fullname")
-                        if ($name -eq "") { $name = $failedNode.GetAttribute("name") }
-                        $message = ""
-                        $messageNode = $failedNode.SelectSingleNode("./*[local-name()='failure']/*[local-name()='message']")
-                        if ($null -ne $messageNode) {
-                            $message = ($messageNode.InnerText -replace "\s+", " ").Trim()
-                        }
-                        $failedTestDetails.Add($name + " :: " + $message)
-                    }
-                }
-            } catch {
-                $xmlMissing = $true
-                Write-Warning "Could not parse test results XML '$xmlPath': $($_.Exception.Message)"
-            }
-        } else {
-            $xmlMissing = $true
-        }
-
-        # --- Scan the Editor log for diagnostics ---
-        $compilerErrorLines = New-Object System.Collections.Generic.List[string]
-        $compilerWarningLines = New-Object System.Collections.Generic.List[string]
-        $genericErrorLines = New-Object System.Collections.Generic.List[string]
-        $genericWarningLines = New-Object System.Collections.Generic.List[string]
-
-        if (Test-Path -LiteralPath $logPath) {
-            foreach ($match in @(Select-String -LiteralPath $logPath -Pattern 'error CS\d+')) {
-                $compilerErrorLines.Add($match.Line)
-            }
-            foreach ($match in @(Select-String -LiteralPath $logPath -Pattern 'warning CS\d+')) {
-                $compilerWarningLines.Add($match.Line)
-            }
-            foreach ($match in @(Select-String -LiteralPath $logPath -Pattern 'error:')) {
-                $genericErrorLines.Add($match.Line)
-            }
-            foreach ($match in @(Select-String -LiteralPath $logPath -Pattern 'warning:')) {
-                $genericWarningLines.Add($match.Line)
-            }
-        } else {
-            Write-Warning "Unity log file not found: $logPath"
-        }
-
-        $packagePattern = 'dev\.janbures\.locsuite\.i2-migrator|LocSuite\.I2Migrator'
-        $allDiagnosticLines = @($compilerErrorLines) + @($compilerWarningLines) +
-                              @($genericErrorLines) + @($genericWarningLines)
-        $packageErrorLines = @($allDiagnosticLines | Where-Object { $_ -match 'error' -and $_ -match $packagePattern })
-        $packageWarningLines = @($allDiagnosticLines | Where-Object { $_ -match 'warning' -and $_ -match $packagePattern })
-
-        $compilerErrorCount = Get-DedupedLineCount -Lines (@($compilerErrorLines) + $packageErrorLines)
-        $packageWarningCount = Get-DedupedLineCount -Lines $packageWarningLines
-        $anyWarningCount = Get-DedupedLineCount -Lines (@($compilerWarningLines) + @($genericWarningLines) + $packageWarningLines)
-
-        # --- Evaluate pass/fail ---
-        $status = "PASS"
-        $reasons = New-Object System.Collections.Generic.List[string]
-        if ($exitCode -ne 0) { $reasons.Add("Unity exit code $exitCode") }
-        if ($xmlMissing) { $reasons.Add("missing or unparseable test results XML") }
-        if (-not $xmlMissing -and $total -eq 0) { $reasons.Add("no tests ran (total = 0)") }
-        if ($failedCount -gt 0) { $reasons.Add("$failedCount failed test(s)") }
-        if ($compilerErrorCount -gt 0) { $reasons.Add("$compilerErrorCount compiler error(s) in log") }
-        if ($packageWarningCount -gt 0) { $reasons.Add("$packageWarningCount package warning/error line(s) in log") }
-        if ($FailOnAnyWarning -and $anyWarningCount -gt 0) { $reasons.Add("$anyWarningCount warning line(s) in log (-FailOnAnyWarning)") }
-
-        if ($reasons.Count -gt 0) {
-            $status = "FAIL"
-            $overallFailed = $true
-        }
-
-        foreach ($detail in $failedTestDetails) {
+        foreach ($detail in $verdict.FailedTestDetails) {
             Write-Host "    FAILED TEST: $detail" -ForegroundColor Red
         }
-        if ($reasons.Count -gt 0) {
-            foreach ($reason in $reasons) {
+        if ($verdict.Status -eq "FAIL") {
+            foreach ($reason in $verdict.Reasons) {
                 Write-Host "    - $reason" -ForegroundColor Yellow
             }
+            $overallFailed = $true
         } else {
-            Write-Host "    Result: $runResult | $passed passed, $failedCount failed, $skipped skipped, $inconclusive inconclusive (total $total)" -ForegroundColor Green
+            Write-Host ("    Result: {0} | {1} passed, {2} failed, {3} skipped, {4} inconclusive (total {5})" -f `
+                $verdict.RunResult, $verdict.Passed, $verdict.Failed, $verdict.Skipped, $verdict.Inconclusive, $verdict.Total) -ForegroundColor Green
         }
 
         $summaryRows.Add([pscustomobject]@{
             UnityVersion    = $version
             ExitCode        = $exitCode
-            Total           = $total
-            Passed          = $passed
-            Failed          = $failedCount
-            Skipped         = $skipped
-            PackageWarnings = $packageWarningCount
-            CompilerErrors  = $compilerErrorCount
-            Status          = $status
+            Total           = $verdict.Total
+            Passed          = $verdict.Passed
+            Failed          = $verdict.Failed
+            Skipped         = $verdict.Skipped
+            PackageWarnings = $verdict.PackageWarningCount
+            CompilerErrors  = $verdict.CompilerErrorCount
+            Status          = $verdict.Status
         })
     }
 } finally {
