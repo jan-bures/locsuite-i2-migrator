@@ -15,6 +15,9 @@ TestProject/[Ll]ogs/
 TestProject/[Uu]ser[Ss]ettings/
 TestProject/MemoryCaptures/
 TestProject/Recordings/
+TestProject/Packages/packages-lock.json
+TestProject/TestResults/
+artifacts/
 
 # IDE & OS
 .vs/

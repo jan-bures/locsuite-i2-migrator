@@ -1,0 +1,21 @@
+{
+    "name": "LocSuite.I2Migrator.Editor",
+    "rootNamespace": "LocSuite.I2Migrator.Editor",
+    "references": [
+        "Unity.Localization",
+        "Unity.Localization.Editor",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
