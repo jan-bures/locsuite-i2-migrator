@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using LocSuite.I2Migrator.Editor.Model;
@@ -7,6 +8,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Localization;
 using UnityEditor.SceneManagement;
+using UnityEditor.UIElements;
 using UnityEngine.Localization;
 using UnityEngine.UIElements;
 
@@ -390,6 +392,431 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 Is.True);
         }
 
+        [Test]
+        public void WorkflowChrome_StepPillsFootersAdvancedFoldoutAndNarrowWidthInvariants_ArePresent()
+        {
+            I2MigratorWindow window = OpenWindow();
+
+            Assert.That(window.minSize.x, Is.EqualTo(540f));
+            Assert.That(window.minSize.y, Is.EqualTo(500f));
+            string[] stepButtons = { "step-source-button", "step-preview-button", "step-migrate-button", "step-report-button" };
+            string[] stepTexts = { "1. Source", "2. Preview", "3. Migrate", "4. Report" };
+            for (int i = 0; i < stepButtons.Length; i++)
+            {
+                Button pill = window.rootVisualElement.Q<Button>(stepButtons[i]);
+                Assert.NotNull(pill, stepButtons[i]);
+                Assert.That(pill.text, Is.EqualTo(stepTexts[i]));
+                Assert.That(pill.focusable, Is.True);
+            }
+
+            string[] footers = { "source-step-footer", "preview-step-footer", "migrate-step-footer", "report-step-footer" };
+            for (int i = 0; i < footers.Length; i++)
+            {
+                Assert.NotNull(window.rootVisualElement.Q<VisualElement>(footers[i]), footers[i]);
+            }
+
+            Assert.That(window.rootVisualElement.Q<Button>("source-next-preview-button").text, Is.EqualTo("Preview Migration ->"));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-back-source-button").text, Is.EqualTo("<- Back to Source"));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").text, Is.EqualTo("Continue to Migrate ->"));
+            Assert.That(window.rootVisualElement.Q<Button>("migrate-back-preview-button").text, Is.EqualTo("<- Back to Preview"));
+            Assert.That(window.rootVisualElement.Q<Button>("report-back-source-button").text, Is.EqualTo("<- Back to Source"));
+            Assert.NotNull(window.rootVisualElement.Q<Label>("source-next-status-label"));
+            Assert.NotNull(window.rootVisualElement.Q<Label>("preview-next-status-label"));
+
+            Foldout advanced = window.rootVisualElement.Q<Foldout>("advanced-settings-foldout");
+            Assert.NotNull(advanced);
+            Assert.That(advanced.value, Is.False, "Advanced settings must stay collapsed in the first-run flow.");
+
+            string[] scrollViews =
+            {
+                "source-step-scroll", "preview-step-scroll", "migrate-step-scroll", "report-step-scroll",
+                "source-list-scroll", "preview-actions-scroll", "preview-review-scroll", "report-review-scroll"
+            };
+            for (int i = 0; i < scrollViews.Length; i++)
+            {
+                ScrollView scroll = window.rootVisualElement.Q<ScrollView>(scrollViews[i]);
+                Assert.NotNull(scroll, scrollViews[i]);
+                Assert.That(scroll.horizontalScroller.style.display.value, Is.EqualTo(DisplayStyle.None), scrollViews[i]);
+            }
+
+            string uss = File.ReadAllText(Path.Combine(ResolvePackageRoot(), "Editor/UI/I2MigratorWindow.uss"));
+            StringAssert.Contains("var(--unity-colors", uss);
+            StringAssert.Contains(".locsuite-theme-dark", uss);
+            StringAssert.Contains(".locsuite-theme-light", uss);
+            StringAssert.Contains("white-space: normal", uss);
+            StringAssert.Contains("flex-wrap: wrap", uss);
+            StringAssert.Contains("min-width: 0", uss);
+            StringAssert.Contains("width: 22px", uss);
+        }
+
+        [Test]
+        public void SharedPathPickers_BrowseNormalizeCancelAndPreserveInputAcrossAllFourRows()
+        {
+            I2MigratorWindow window = OpenWindow();
+            PathPickerRow sourceRow = window.rootVisualElement.Q<PathPickerRow>("source-path-picker");
+            PathPickerRow outputRow = window.rootVisualElement.Q<PathPickerRow>("output-directory-picker");
+            PathPickerRow reportRow = window.rootVisualElement.Q<PathPickerRow>("report-directory-picker");
+            PathPickerRow rootsRow = window.rootVisualElement.Q<PathPickerRow>("asset-search-roots-picker");
+            Assert.NotNull(sourceRow);
+            Assert.NotNull(outputRow);
+            Assert.NotNull(reportRow);
+            Assert.NotNull(rootsRow);
+
+            AssertSharedPathPickerStructure(sourceRow, "Required", "Project or external");
+            AssertSharedPathPickerStructure(outputRow, "Required", "Project (Assets/...)");
+            AssertSharedPathPickerStructure(reportRow, "Optional", "Project or external");
+            AssertSharedPathPickerStructure(rootsRow, "Optional", "Project (Assets/...)");
+
+            string capturedFilter = null;
+            window.OpenFilePanelHandler = (title, directory, filter) =>
+            {
+                capturedFilter = filter;
+                return _csvSourcePath;
+            };
+            sourceRow.InvokeBrowse();
+            Assert.That(capturedFilter, Is.EqualTo("asset,prefab,unity,csv,tsv,txt"));
+            Assert.That(sourceRow.TextField.value, Is.EqualTo(_csvSourcePath));
+
+            SendClick(window.rootVisualElement.Q<Button>("add-source-path-button"));
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1), "Browse fills the field and the adjacent Add button appends it to the ordered list.");
+            Assert.That(sourceRow.TextField.value, Is.Empty);
+
+            sourceRow.TextField.value = "Assets/Pasted/Source.csv";
+            window.OpenFilePanelHandler = (title, directory, filter) => string.Empty;
+            sourceRow.InvokeBrowse();
+            Assert.That(sourceRow.TextField.value, Is.EqualTo("Assets/Pasted/Source.csv"), "File dialog cancel must preserve pasted text.");
+            window.OpenFilePanelHandler = (title, directory, filter) => null;
+            sourceRow.InvokeBrowse();
+            Assert.That(sourceRow.TextField.value, Is.EqualTo("Assets/Pasted/Source.csv"), "Null file dialog cancel must preserve pasted text.");
+
+            window.OpenFolderPanelHandler = (title, directory, filter) => FullPath(_tempRoot);
+            outputRow.InvokeBrowse();
+            Assert.That(outputRow.TextField.value, Is.EqualTo(_tempRoot), "Picking inside Assets must normalize to a project-relative path with '/' separators.");
+
+            string externalDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteUiExternal_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(externalDirectory);
+            _extraTempDirectories.Add(externalDirectory);
+            outputRow.TextField.value = "Assets/Localization";
+            window.OpenFolderPanelHandler = (title, directory, filter) => externalDirectory;
+            outputRow.InvokeBrowse();
+            Assert.That(outputRow.TextField.value, Is.EqualTo("Assets/Localization"), "A project-only picker must not overwrite a valid path with an external folder.");
+            StringAssert.Contains("Assets", window.rootVisualElement.Q<Label>("output-dir-inline-error").text);
+
+            reportRow.TextField.value = string.Empty;
+            reportRow.InvokeBrowse();
+            Assert.That(reportRow.TextField.value.Replace('\\', '/'), Is.EqualTo(externalDirectory.Replace('\\', '/')), "Report folder intentionally accepts external folders.");
+
+            window.OpenFolderPanelHandler = (title, directory, filter) => FullPath(_tempRoot);
+            rootsRow.InvokeBrowse();
+            Assert.That(rootsRow.TextField.value, Is.EqualTo(_tempRoot));
+
+            rootsRow.TextField.value = "Assets";
+            window.OpenFolderPanelHandler = (title, directory, filter) => externalDirectory;
+            rootsRow.InvokeBrowse();
+            Assert.That(rootsRow.TextField.value, Is.EqualTo("Assets"));
+            StringAssert.Contains("Assets", window.rootVisualElement.Q<Label>("asset-roots-inline-error").text);
+
+            window.OpenFolderPanelHandler = (title, directory, filter) => null;
+            reportRow.TextField.value = "Assets/ReportsPreserved";
+            reportRow.InvokeBrowse();
+            Assert.That(reportRow.TextField.value, Is.EqualTo("Assets/ReportsPreserved"), "Folder dialog cancel must preserve pasted text.");
+        }
+
+        [Test]
+        public void SourceObjectField_AddsSupportedProjectAssetAndRejectsUnsupportedAsset()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ObjectField objectField = window.rootVisualElement.Q<ObjectField>("source-asset-object-field");
+            Assert.NotNull(objectField);
+            Assert.That(objectField.objectType, Is.EqualTo(typeof(UnityEngine.Object)));
+            Assert.That(objectField.allowSceneObjects, Is.False);
+            Assert.That(objectField.label, Is.EqualTo("Pick project asset"));
+
+            string csvAssetPath = _tempRoot + "/object-source.csv";
+            File.WriteAllText(FullPath(csvAssetPath), "Key,English [en]\nUI/Object,Object value\n");
+            string unsupportedAssetPath = _tempRoot + "/unsupported.json";
+            File.WriteAllText(FullPath(unsupportedAssetPath), "{}");
+            AssetDatabase.Refresh();
+
+            UnityEngine.Object csvAsset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(csvAssetPath);
+            Assert.NotNull(csvAsset);
+            objectField.SetValueWithoutNotify(csvAsset);
+            using (ChangeEvent<UnityEngine.Object> changeEvent = ChangeEvent<UnityEngine.Object>.GetPooled(null, csvAsset))
+            {
+                SendToElement(objectField, changeEvent);
+            }
+
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1));
+            Assert.That(window.SourcePaths[0], Is.EqualTo(csvAssetPath));
+            Assert.Null(objectField.value, "The picker clears after a supported asset is added.");
+
+            UnityEngine.Object unsupportedAsset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(unsupportedAssetPath);
+            Assert.NotNull(unsupportedAsset);
+            objectField.SetValueWithoutNotify(unsupportedAsset);
+            using (ChangeEvent<UnityEngine.Object> changeEvent = ChangeEvent<UnityEngine.Object>.GetPooled(null, unsupportedAsset))
+            {
+                SendToElement(objectField, changeEvent);
+            }
+
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1));
+            StringAssert.Contains("Unsupported", window.rootVisualElement.Q<Label>("source-inline-error").text);
+        }
+
+        [Test]
+        public void SharedOptionRows_AlignToggleColumnExposeWrappedHelpAndRespondToClickAndKeyboard()
+        {
+            I2MigratorWindow window = OpenWindow();
+            string[] toggleNames =
+            {
+                "convert-parameters-toggle",
+                "preserve-existing-toggle",
+                "remove-i2-components-toggle",
+                "include-disabled-languages-toggle",
+                "scan-scenes-prefabs-toggle",
+                "scan-csharp-scripts-toggle"
+            };
+
+            for (int i = 0; i < toggleNames.Length; i++)
+            {
+                Toggle toggle = window.rootVisualElement.Q<Toggle>(toggleNames[i]);
+                Assert.NotNull(toggle, toggleNames[i]);
+                Assert.That(string.IsNullOrEmpty(toggle.text), Is.True, toggleNames[i]);
+                VisualElement checkboxColumn = toggle.parent;
+                Assert.NotNull(checkboxColumn);
+                Assert.That(checkboxColumn.ClassListContains("locsuite-option-checkbox-column"), Is.True, toggleNames[i]);
+                VisualElement row = checkboxColumn.parent;
+                Assert.NotNull(row);
+                Assert.That(row.ClassListContains("locsuite-option-row"), Is.True, toggleNames[i]);
+                Assert.That(row.focusable, Is.True, toggleNames[i]);
+                Assert.That(row.childCount, Is.EqualTo(2));
+                Assert.That(row[1].ClassListContains("locsuite-option-content"), Is.True, toggleNames[i]);
+                Assert.That(HasDescendantWithClass(row[1], "locsuite-option-title"), Is.True, toggleNames[i]);
+                Assert.That(HasDescendantWithClass(row[1], "locsuite-option-help"), Is.True, toggleNames[i]);
+            }
+
+            VisualElement removeContent = window.rootVisualElement.Q<Toggle>("remove-i2-components-toggle").parent.parent[1];
+            Label warning = window.rootVisualElement.Q<Label>("remove-i2-warning");
+            Assert.NotNull(warning);
+            Assert.That(IsDescendantOf(warning, removeContent), Is.True, "The destructive warning must align under the label/help column, never under the checkbox column.");
+
+            Toggle convert = window.rootVisualElement.Q<Toggle>("convert-parameters-toggle");
+            VisualElement convertRow = convert.parent.parent;
+            bool initial = convert.value;
+            SendClick(convertRow);
+            Assert.That(convert.value, Is.EqualTo(!initial), "Clicking the row body must toggle the option.");
+            SendClick(convertRow);
+            Assert.That(convert.value, Is.EqualTo(initial));
+
+            SendKeyDown(convertRow, UnityEngine.KeyCode.Space);
+            Assert.That(convert.value, Is.EqualTo(!initial), "Space must toggle the focused shared option row.");
+            SendKeyDown(convertRow, UnityEngine.KeyCode.Return);
+            Assert.That(convert.value, Is.EqualTo(initial), "Enter must toggle the focused shared option row.");
+        }
+
+        [Test]
+        public void InlineValidation_BlocksPreviewCtaWithClearReasonsForMissingAndInvalidInputs()
+        {
+            I2MigratorWindow window = OpenWindow();
+            Button previewCta = window.rootVisualElement.Q<Button>("source-next-preview-button");
+            Assert.That(previewCta.enabledSelf, Is.False);
+            StringAssert.Contains("Add at least one I2 source", window.rootVisualElement.Q<Label>("source-inline-error").text);
+            StringAssert.Contains("Add at least one I2 source", window.rootVisualElement.Q<Label>("source-next-status-label").text);
+
+            TextField output = window.rootVisualElement.Q<TextField>("output-directory-field");
+            output.value = "C:/OutsideProject";
+            window.RefreshWorkflowStateForTests();
+            StringAssert.Contains("inside Assets", window.rootVisualElement.Q<Label>("output-dir-inline-error").text);
+            StringAssert.Contains("Unity output folder", window.rootVisualElement.Q<Label>("source-next-status-label").text);
+            Assert.That(previewCta.enabledSelf, Is.False);
+
+            output.value = _tempRoot + "/Generated";
+            DropdownField split = window.rootVisualElement.Q<DropdownField>("split-strategy-field");
+            split.value = TableSplitStrategy.CustomRegex.ToString();
+            TextField regex = window.rootVisualElement.Q<TextField>("custom-table-regex-field");
+            regex.value = "(";
+            window.RefreshWorkflowStateForTests();
+            StringAssert.Contains("invalid", window.rootVisualElement.Q<Label>("custom-regex-inline-error").text);
+            Assert.That(previewCta.enabledSelf, Is.False);
+
+            split.value = TableSplitStrategy.TopLevelPrefix.ToString();
+            regex.value = "^([^/]+)/(.+)$";
+            TextField roots = window.rootVisualElement.Q<TextField>("asset-search-roots-field");
+            roots.value = "C:/OutsideProject";
+            window.RefreshWorkflowStateForTests();
+            StringAssert.Contains("inside Assets", window.rootVisualElement.Q<Label>("asset-roots-inline-error").text);
+            Assert.That(previewCta.enabledSelf, Is.False);
+
+            roots.value = "Assets";
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.rootVisualElement.Q<Label>("asset-roots-inline-error").text, Is.Empty);
+        }
+
+        [Test]
+        public void MissingSourceFileAfterAddition_ShowsInlineErrorAndKeepsPreviewDisabled()
+        {
+            string tempSourceDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteUiMissing_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempSourceDirectory);
+            _extraTempDirectories.Add(tempSourceDirectory);
+            string sourcePath = Path.Combine(tempSourceDirectory, "missing-later.csv").Replace('\\', '/');
+            File.WriteAllText(sourcePath, "Key,English [en]\nUI/Missing,Missing\n");
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(sourcePath), Is.True);
+            File.Delete(sourcePath);
+            window.RefreshWorkflowStateForTests();
+
+            StringAssert.Contains("missing", window.rootVisualElement.Q<Label>("source-inline-error").text);
+            Assert.That(window.rootVisualElement.Q<Button>("source-next-preview-button").enabledSelf, Is.False);
+            StringAssert.Contains("missing", window.rootVisualElement.Q<Label>("source-next-status-label").text);
+        }
+
+        [Test]
+        public void FooterNavigation_PreservesInputsAndNeverBypassesStalePreviewGuard()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            window.AddSourcePathForTests(_csvSourcePath);
+            string preservedOutput = window.rootVisualElement.Q<TextField>("output-directory-field").value;
+            string preservedReport = window.rootVisualElement.Q<TextField>("report-output-directory-field").value;
+
+            SendClick(window.rootVisualElement.Q<Button>("source-next-preview-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(1));
+            Assert.NotNull(window.LastDryRunResult);
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").enabledSelf, Is.True);
+
+            SendClick(window.rootVisualElement.Q<Button>("preview-back-source-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(0));
+            Assert.That(window.rootVisualElement.Q<TextField>("output-directory-field").value, Is.EqualTo(preservedOutput));
+            Assert.That(window.rootVisualElement.Q<TextField>("report-output-directory-field").value, Is.EqualTo(preservedReport));
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1));
+
+            SendClick(window.rootVisualElement.Q<Button>("step-preview-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(1));
+            SendClick(window.rootVisualElement.Q<Button>("preview-next-migrate-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(2));
+            StringAssert.Contains("Sources: 1", window.rootVisualElement.Q<Label>("migrate-plan-summary-text").text);
+            StringAssert.Contains("Safe mode", window.rootVisualElement.Q<Label>("migrate-destructive-indicator").text);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
+
+            Toggle convert = window.rootVisualElement.Q<Toggle>("convert-parameters-toggle");
+            convert.value = !convert.value;
+            window.RefreshWorkflowStateForTests();
+            Assert.That(window.IsPreviewCurrent(), Is.False);
+            Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            Assert.That(window.rootVisualElement.Q<VisualElement>("migrate-stale-warning").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            StringAssert.Contains("changed after the preview", window.rootVisualElement.Q<Label>("preview-freshness-details").text);
+
+            SendClick(window.rootVisualElement.Q<Button>("migrate-back-preview-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(1));
+            Assert.That(window.rootVisualElement.Q<TextField>("output-directory-field").value, Is.EqualTo(preservedOutput));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").enabledSelf, Is.False);
+
+            SendClick(window.RunDryRunButton);
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").enabledSelf, Is.True);
+        }
+
+        [Test]
+        public void PreviewStateBanner_ShowsEmptyErrorAndReadyOrManualReviewStates()
+        {
+            I2MigratorWindow window = OpenWindow();
+            VisualElement banner = window.rootVisualElement.Q<VisualElement>("preview-state-banner");
+            Assert.That(banner.ClassListContains("locsuite-state-empty"), Is.True);
+            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("No preview yet"));
+
+            window.RunDryRunPreview();
+            Assert.That(banner.ClassListContains("locsuite-state-error"), Is.True);
+            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("Preview needs attention"));
+
+            ConfigureWindow(window);
+            window.AddSourcePathForTests(_csvSourcePath);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            bool expectsReview = window.LastDryRunResult.Plan.ManualReviewItems.Count > 0;
+            Assert.That(banner.ClassListContains(expectsReview ? "locsuite-state-warning" : "locsuite-state-ready"), Is.True);
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").enabledSelf, Is.True);
+        }
+
+        [Test]
+        public void PreviewStateBanner_ShowsNoChangeStateAfterApplyingReviewedPlan()
+        {
+            string tempSourceDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteUiNoChange_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempSourceDirectory);
+            _extraTempDirectories.Add(tempSourceDirectory);
+            string stableSourcePath = Path.Combine(tempSourceDirectory, "stable.csv").Replace((char)92, '/');
+            File.WriteAllText(stableSourcePath, "Key,English [en]" + (char)10 + "UI/NoChange,Stable value" + (char)10);
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(stableSourcePath), Is.True);
+            window.RunDryRunPreview();
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join((char)10, window.LastDryRunResult.Errors));
+            window.ApplyReviewedPlan();
+            Assert.NotNull(window.LastExecutionResult);
+            Assert.That(window.LastExecutionResult.Succeeded, Is.True, string.Join((char)10, window.LastExecutionResult.Errors));
+
+            window.RunDryRunPreview();
+
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join((char)10, window.LastDryRunResult.Errors));
+            Assert.That(window.rootVisualElement.Q<VisualElement>("preview-state-banner").ClassListContains("locsuite-state-no-change"), Is.True,
+                "Summary after rerun: locales create " + window.LastDryRunResult.Plan.Summary.LocalesCreate +
+                ", tables create " + window.LastDryRunResult.Plan.Summary.TablesCreate +
+                ", entries add " + window.LastDryRunResult.Plan.Summary.EntriesAdd +
+                ", entries update " + window.LastDryRunResult.Plan.Summary.EntriesUpdate +
+                ", components " + window.LastDryRunResult.Plan.Summary.ComponentsMigrate);
+            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("No changes planned"));
+        }
+
+        [Test]
+        public void EnterKey_AddsManualSourceAndLocaleOverride()
+        {
+            I2MigratorWindow window = OpenWindow();
+            TextField sourceField = window.rootVisualElement.Q<TextField>("manual-source-path-field");
+            sourceField.value = _csvSourcePath;
+            SendKeyDown(sourceField, UnityEngine.KeyCode.Return);
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1));
+            Assert.That(sourceField.value, Is.Empty);
+
+            VisualElement overrides = window.rootVisualElement.Q<VisualElement>("locale-overrides-container");
+            int rowsBefore = overrides.childCount;
+            window.rootVisualElement.Q<TextField>("new-i2-code-field").value = "es-MX";
+            TextField unityCode = window.rootVisualElement.Q<TextField>("new-unity-code-field");
+            unityCode.value = "es-MX";
+            SendKeyDown(unityCode, UnityEngine.KeyCode.KeypadEnter);
+            Assert.That(overrides.childCount, Is.EqualTo(rowsBefore + 1));
+        }
+
+        [Test]
+        public void ReportStep_DisablesExportWithReasonBeforeRunThenShowsStructuredKpisAndActions()
+        {
+            I2MigratorWindow window = OpenWindow();
+            Button export = window.rootVisualElement.Q<Button>("export-reports-button");
+            Assert.That(export.enabledSelf, Is.False);
+            StringAssert.Contains("dry-run preview", window.rootVisualElement.Q<Label>("export-status-label").text);
+            Assert.NotNull(window.rootVisualElement.Q<VisualElement>("report-kpi-banner"));
+            Assert.NotNull(window.rootVisualElement.Q<Button>("report-view-preview-button"));
+            Assert.NotNull(window.rootVisualElement.Q<Button>("reveal-report-folder-button"));
+
+            ConfigureWindow(window);
+            window.AddSourcePathForTests(_csvSourcePath);
+            window.RunDryRunPreview();
+            Assert.That(export.enabledSelf, Is.True);
+            Assert.That(window.rootVisualElement.Q<Label>("report-kpi-run-value").text, Is.EqualTo("Dry-run"));
+            StringAssert.Contains("new", window.rootVisualElement.Q<Label>("report-kpi-locales-value").text);
+            Assert.That(window.rootVisualElement.Q<VisualElement>("report-error-banner").style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            window.SetStepForTests(3);
+            SendClick(window.rootVisualElement.Q<Button>("report-view-preview-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(1));
+            SendClick(window.rootVisualElement.Q<Button>("step-report-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(3));
+            SendClick(window.rootVisualElement.Q<Button>("report-back-source-button"));
+            Assert.That(window.ActiveStepIndex, Is.EqualTo(0));
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1), "Back navigation must preserve the configured sources.");
+        }
+
         private I2MigratorWindow OpenWindow()
         {
             // Unity's EditMode gate runs with -batchmode -nographics. Hosting a real OS window in
@@ -398,7 +825,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             // GetWindow for interactive Editor use.
             _window = UnityEngine.ScriptableObject.CreateInstance<I2MigratorWindow>();
             _window.titleContent = new UnityEngine.GUIContent("LocSuite I2 Migrator");
-            _window.minSize = new UnityEngine.Vector2(720f, 540f);
+            _window.minSize = new UnityEngine.Vector2(540f, 500f);
             _window.hideFlags = UnityEngine.HideFlags.HideAndDontSave;
             _window.CreateGUI();
             return _window;
@@ -411,6 +838,134 @@ namespace LocSuite.I2Migrator.Editor.Tests
             window.rootVisualElement.Q<Toggle>("scan-scenes-prefabs-toggle").value = false;
             window.rootVisualElement.Q<Toggle>("scan-csharp-scripts-toggle").value = false;
             window.rootVisualElement.Q<Toggle>("remove-i2-components-toggle").value = false;
+        }
+
+        private static void AssertSharedPathPickerStructure(PathPickerRow row, string requirement, string scope)
+        {
+            Assert.That(row.ClassListContains("locsuite-path-group"), Is.True);
+            Assert.That(HasDescendantWithClass(row, "locsuite-path-header"), Is.True);
+            Assert.That(HasDescendantWithClass(row, "locsuite-path-row"), Is.True);
+            Assert.That(row.TextField.ClassListContains("locsuite-path-input"), Is.True);
+            Assert.That(row.BrowseButton.ClassListContains("locsuite-browse-button"), Is.True);
+            Assert.That(row.ErrorLabel.ClassListContains("locsuite-inline-error"), Is.True);
+            Assert.That(row.TextField.style.flexGrow.value, Is.EqualTo(1f));
+            Assert.That(row.TextField.style.flexShrink.value, Is.EqualTo(1f));
+            List<Label> labels = new List<Label>();
+            CollectLabels(row, labels);
+            bool foundRequirement = false;
+            bool foundScope = false;
+            for (int i = 0; i < labels.Count; i++)
+            {
+                foundRequirement |= labels[i].text == requirement && labels[i].ClassListContains("locsuite-field-badge");
+                foundScope |= labels[i].text == scope && labels[i].ClassListContains("locsuite-field-badge");
+            }
+
+            Assert.That(foundRequirement, Is.True, "Missing requirement badge " + requirement);
+            Assert.That(foundScope, Is.True, "Missing scope badge " + scope);
+        }
+
+        private static void CollectLabels(VisualElement root, List<Label> labels)
+        {
+            Label label = root as Label;
+            if (label != null)
+            {
+                labels.Add(label);
+            }
+
+            for (int i = 0; i < root.childCount; i++)
+            {
+                CollectLabels(root[i], labels);
+            }
+        }
+
+        private static bool HasDescendantWithClass(VisualElement root, string className)
+        {
+            if (root.ClassListContains(className))
+            {
+                return true;
+            }
+
+            for (int i = 0; i < root.childCount; i++)
+            {
+                if (HasDescendantWithClass(root[i], className))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsDescendantOf(VisualElement element, VisualElement possibleAncestor)
+        {
+            for (VisualElement current = element; current != null; current = current.parent)
+            {
+                if (ReferenceEquals(current, possibleAncestor))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void SendClick(VisualElement element)
+        {
+            Button button = element as Button;
+            using (ClickEvent clickEvent = new ClickEvent())
+            {
+                if (button != null)
+                {
+                    typeof(Clickable).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).Invoke(button.clickable, new object[] { clickEvent });
+                }
+                else
+                {
+                    SendToElement(element, clickEvent);
+                }
+            }
+        }
+
+        private static void SendKeyDown(VisualElement element, UnityEngine.KeyCode keyCode)
+        {
+            char character = keyCode == UnityEngine.KeyCode.Return || keyCode == UnityEngine.KeyCode.KeypadEnter ? '\n' : (char)0;
+            using (KeyDownEvent keyDownEvent = KeyDownEvent.GetPooled(character, keyCode, UnityEngine.EventModifiers.None))
+            {
+                SendToElement(element, keyDownEvent);
+            }
+        }
+
+        private static void SendToElement(VisualElement element, EventBase evt)
+        {
+            PropertyInfo targetProperty = typeof(EventBase).GetProperty("target", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            targetProperty.GetSetMethod(true).Invoke(evt, new object[] { element });
+            if (element.panel != null)
+            {
+                element.SendEvent(evt);
+                return;
+            }
+
+            // Offscreen EditMode windows intentionally have no panel in -batchmode -nographics.
+            // Invoke the element's bubble-up handler directly so tests still exercise the same registered callbacks.
+            SetEventProperty(evt, "propagationPhase", PropagationPhase.BubbleUp);
+            SetEventProperty(evt, "currentTarget", element);
+            try
+            {
+                typeof(VisualElement).GetMethod("HandleEvent", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(element, new object[] { evt });
+            }
+            finally
+            {
+                SetEventProperty(evt, "currentTarget", null);
+                SetEventProperty(evt, "propagationPhase", PropagationPhase.None);
+            }
+        }
+
+        private static void SetEventProperty(EventBase evt, string propertyName, object value)
+        {
+            PropertyInfo property = typeof(EventBase).GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            Assert.NotNull(property, "Missing UI Toolkit event property: " + propertyName);
+            MethodInfo setter = property.GetSetMethod(true);
+            Assert.NotNull(setter, "Missing UI Toolkit event property setter: " + propertyName);
+            setter.Invoke(evt, new object[] { value });
         }
 
         private static string ResolvePackageRoot()

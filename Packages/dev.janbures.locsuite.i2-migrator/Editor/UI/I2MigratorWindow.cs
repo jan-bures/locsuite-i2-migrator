@@ -4,9 +4,11 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -25,6 +27,8 @@ namespace LocSuite.I2Migrator.Editor.UI
         private const string StaleBadgeClass = "locsuite-badge-stale";
         private const string SuccessBadgeClass = "locsuite-badge-success";
         private const string ErrorBadgeClass = "locsuite-badge-error";
+        private const string ExportReportsDisabledReason = "Run a dry-run preview before exporting reports.";
+        private const string SourceFileFilter = "asset,prefab,unity,csv,tsv,txt";
 
         private static readonly string[] StepButtonNames =
         {
@@ -42,13 +46,29 @@ namespace LocSuite.I2Migrator.Editor.UI
             "report-step-panel"
         };
 
+        private static readonly HashSet<string> SupportedSourceExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".asset",
+            ".prefab",
+            ".unity",
+            ".csv",
+            ".tsv",
+            ".txt"
+        };
+
         private readonly List<string> _sourcePaths = new List<string>();
         private readonly List<LocaleOverrideEntry> _localeOverrides = new List<LocaleOverrideEntry>();
+        private readonly List<string> _inputValidationErrors = new List<string>();
 
         private VisualElement _rootContainer;
         private VisualElement _sourceListContainer;
         private VisualElement _localeOverridesContainer;
         private Label _sourceEmptyLabel;
+        private PathPickerRow _sourcePathPicker;
+        private PathPickerRow _outputDirectoryPicker;
+        private PathPickerRow _reportDirectoryPicker;
+        private PathPickerRow _assetSearchRootsPicker;
+        private ObjectField _sourceAssetObjectField;
         private TextField _manualSourcePathField;
         private TextField _outputDirectoryField;
         private TextField _reportOutputDirectoryField;
@@ -69,17 +89,30 @@ namespace LocSuite.I2Migrator.Editor.UI
         private Label _previewSummaryText;
         private Label _previewActionsText;
         private VisualElement _previewReviewList;
+        private VisualElement _previewStateBanner;
+        private Label _previewStateTitle;
+        private Label _previewStateDetails;
         private Label _previewFreshnessBadge;
         private Label _previewFreshnessDetails;
         private Button _applyReviewedPlanButton;
+        private Label _migratePlanSummaryText;
+        private Label _migrateDestructiveIndicator;
+        private Label _migrateManualReviewReminder;
+        private VisualElement _migrateStaleWarning;
         private Label _reportStatusBadge;
         private Label _reportSummaryText;
         private Label _reportErrorsText;
         private Label _reportPathsText;
+        private VisualElement _reportErrorBanner;
         private VisualElement _reportReviewList;
         private Button _exportReportsButton;
         private Button _revealReportFolderButton;
         private Label _exportStatusLabel;
+        private Button _sourceNextPreviewButton;
+        private Button _previewNextMigrateButton;
+        private Label _sourceNextStatusLabel;
+        private Label _previewNextStatusLabel;
+        private Button _clearSourcesButton;
 
         private MigrationResult _lastDryRunResult;
         private MigrationResult _lastExecutionResult;
@@ -88,6 +121,16 @@ namespace LocSuite.I2Migrator.Editor.UI
         private List<string> _lastPreviewSources = new List<string>();
         private List<SourceFingerprint> _lastPreviewSourceFingerprints = new List<SourceFingerprint>();
         private int _activeStepIndex;
+        private string _sourceInputError = string.Empty;
+        private string _outputPickerError = string.Empty;
+        private string _reportPickerError = string.Empty;
+        private string _assetRootsPickerError = string.Empty;
+
+        /// <summary>Test hook for file dialogs. Returning null or empty means the user cancelled.</summary>
+        internal Func<string, string, string, string> OpenFilePanelHandler = EditorUtility.OpenFilePanel;
+
+        /// <summary>Test hook for folder dialogs. Returning null or empty means the user cancelled.</summary>
+        internal Func<string, string, string, string> OpenFolderPanelHandler = EditorUtility.OpenFolderPanel;
 
         /// <summary>Zero-based active workflow step: Source, Preview, Migrate, or Report.</summary>
         public int ActiveStepIndex
@@ -161,7 +204,7 @@ namespace LocSuite.I2Migrator.Editor.UI
         public static void Open()
         {
             I2MigratorWindow window = GetWindow<I2MigratorWindow>("LocSuite I2 Migrator");
-            window.minSize = new Vector2(720f, 540f);
+            window.minSize = new Vector2(540f, 500f);
             window.Show();
         }
 
@@ -193,6 +236,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
 
             ApplyTheme();
+            BuildSharedControls();
             CacheElements();
             ConfigureStaticControls();
             WireCallbacks();
@@ -236,7 +280,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             };
         }
 
-        /// <summary>Adds a source path if it is non-empty and not already present.</summary>
+        /// <summary>Adds a source path if it is valid, non-empty, and not already present.</summary>
         public bool AddSourcePathForTests(string sourcePath)
         {
             return AddSourcePath(sourcePath);
@@ -250,7 +294,13 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return false;
             }
 
-            int index = _sourcePaths.IndexOf(sourcePath);
+            string normalized = sourcePath.Trim().Replace('\\', '/');
+            int index = _sourcePaths.IndexOf(normalized);
+            if (index < 0)
+            {
+                index = _sourcePaths.IndexOf(sourcePath);
+            }
+
             if (index < 0)
             {
                 return false;
@@ -378,7 +428,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             LastExportError = string.Empty;
             if (_activePlan == null)
             {
-                LastExportError = "Run a dry-run preview before exporting reports.";
+                LastExportError = ExportReportsDisabledReason;
                 UpdateExportStatus();
                 return false;
             }
@@ -436,6 +486,218 @@ namespace LocSuite.I2Migrator.Editor.UI
             HandleOptionInputChanged();
         }
 
+        private void BuildSharedControls()
+        {
+            _sourcePathPicker = new PathPickerRow(
+                "source-path-picker",
+                "I2 source path",
+                "Required",
+                "Project or external",
+                "manual-source-path-field",
+                "browse-source-button",
+                "source-inline-error",
+                () => OpenFilePanelHandler("Choose an I2 source", "Assets", SourceFileFilter),
+                NormalizePickedSourcePath,
+                RefreshWorkflowState);
+            ReplaceHost("source-path-picker-host", _sourcePathPicker);
+
+            _outputDirectoryPicker = new PathPickerRow(
+                "output-directory-picker",
+                "Unity output folder",
+                "Required",
+                "Project (Assets/...)",
+                "output-directory-field",
+                "browse-output-dir-button",
+                "output-dir-inline-error",
+                () => OpenFolderPanelHandler("Choose the Unity output folder", "Assets", string.Empty),
+                NormalizePickedOutputFolder,
+                RefreshWorkflowState);
+            ReplaceHost("output-directory-picker-host", _outputDirectoryPicker);
+
+            _reportDirectoryPicker = new PathPickerRow(
+                "report-directory-picker",
+                "Report folder",
+                "Optional",
+                "Project or external",
+                "report-output-directory-field",
+                "browse-report-dir-button",
+                "report-dir-inline-error",
+                () => OpenFolderPanelHandler("Choose the report folder", "Assets", string.Empty),
+                NormalizePickedReportFolder,
+                RefreshWorkflowState);
+            ReplaceHost("report-directory-picker-host", _reportDirectoryPicker);
+
+            _assetSearchRootsPicker = new PathPickerRow(
+                "asset-search-roots-picker",
+                "Asset search roots",
+                "Optional",
+                "Project (Assets/...)",
+                "asset-search-roots-field",
+                "browse-asset-roots-button",
+                "asset-roots-inline-error",
+                () => OpenFolderPanelHandler("Choose an asset search root", "Assets", string.Empty),
+                NormalizePickedAssetSearchRoot,
+                RefreshWorkflowState);
+            ReplaceHost("asset-search-roots-picker-host", _assetSearchRootsPicker);
+
+            Button addSourceButton = rootVisualElement.Q<Button>("add-source-path-button");
+            if (addSourceButton != null)
+            {
+                addSourceButton.RemoveFromHierarchy();
+                _sourcePathPicker.InputRow.Add(addSourceButton);
+            }
+
+            BuildObjectPicker();
+            BuildOptionRows();
+        }
+
+        private void BuildObjectPicker()
+        {
+            VisualElement container = rootVisualElement.Q<VisualElement>("source-object-picker-container");
+            if (container == null)
+            {
+                return;
+            }
+
+            container.Clear();
+            VisualElement group = new VisualElement();
+            group.AddToClassList("locsuite-path-group");
+            container.Add(group);
+
+            VisualElement header = new VisualElement();
+            header.AddToClassList("locsuite-path-header");
+            group.Add(header);
+
+            Label label = new Label("Pick project asset");
+            label.AddToClassList("locsuite-path-label");
+            header.Add(label);
+
+            Label projectBadge = new Label("Project");
+            projectBadge.AddToClassList("locsuite-field-badge");
+            projectBadge.AddToClassList("locsuite-field-badge-scope");
+            header.Add(projectBadge);
+
+            VisualElement row = new VisualElement();
+            row.AddToClassList("locsuite-path-row");
+            group.Add(row);
+
+            _sourceAssetObjectField = new ObjectField
+            {
+                name = "source-asset-object-field",
+                label = "Pick project asset",
+                objectType = typeof(UnityEngine.Object),
+                allowSceneObjects = false
+            };
+            _sourceAssetObjectField.AddToClassList("locsuite-object-field");
+            _sourceAssetObjectField.style.flexGrow = 1f;
+            _sourceAssetObjectField.style.flexShrink = 1f;
+            _sourceAssetObjectField.style.minWidth = 0f;
+            row.Add(_sourceAssetObjectField);
+        }
+
+        private void BuildOptionRows()
+        {
+            ReplaceOptionHost(
+                "convert-parameters-option-host",
+                "convert-parameters-option-row",
+                "convert-parameters-toggle",
+                "Convert parameters to Smart Strings",
+                "Rewrites I2 numeric and replacement parameters into Unity Smart String placeholders before entries are compared or written.",
+                out _convertParametersToggle);
+
+            ReplaceOptionHost(
+                "preserve-existing-option-host",
+                "preserve-existing-option-row",
+                "preserve-existing-toggle",
+                "Preserve existing entries on rerun",
+                "Keeps entries that already exist in Unity Localization unless the reviewed plan explicitly updates them.",
+                out _preserveExistingToggle);
+
+            ReplaceOptionHost(
+                "scan-scenes-option-host",
+                "scan-scenes-option-row",
+                "scan-scenes-prefabs-toggle",
+                "Scan scenes and prefabs",
+                "Finds I2 Localize components in scenes and prefabs so the preview can plan Unity Localization component replacements.",
+                out _scanScenesPrefabsToggle);
+
+            ReplaceOptionHost(
+                "scan-scripts-option-host",
+                "scan-scripts-option-row",
+                "scan-csharp-scripts-toggle",
+                "Scan C# scripts",
+                "Finds I2 API call sites in project scripts and adds review guidance without changing code during preview.",
+                out _scanCSharpScriptsToggle);
+
+            VisualElement removeRow = ReplaceOptionHost(
+                "remove-i2-option-host",
+                "remove-i2-option-row",
+                "remove-i2-components-toggle",
+                "Remove I2 components after migration",
+                "Destructive cleanup. The reviewed I2 components are removed only after their Unity Localization replacements are written.",
+                out _removeI2ComponentsToggle);
+            if (removeRow != null)
+            {
+                VisualElement content = null;
+                for (int i = 0; i < removeRow.childCount; i++)
+                {
+                    VisualElement child = removeRow[i];
+                    if (child.ClassListContains("locsuite-option-content"))
+                    {
+                        content = child;
+                        break;
+                    }
+                }
+
+                if (content != null)
+                {
+                    _removeI2Warning = new Label(string.Empty)
+                    {
+                        name = "remove-i2-warning"
+                    };
+                    _removeI2Warning.AddToClassList("locsuite-warning-text");
+                    _removeI2Warning.style.marginTop = 3f;
+                    _removeI2Warning.style.marginLeft = 0f;
+                    content.Add(_removeI2Warning);
+                }
+            }
+
+            ReplaceOptionHost(
+                "include-disabled-option-host",
+                "include-disabled-option-row",
+                "include-disabled-languages-toggle",
+                "Include disabled languages",
+                "Imports languages marked disabled in I2. Leave this off to skip them and keep the first migration smaller.",
+                out _includeDisabledLanguagesToggle);
+        }
+
+        private VisualElement ReplaceOptionHost(
+            string hostName,
+            string rowName,
+            string toggleName,
+            string title,
+            string helpText,
+            out Toggle toggle)
+        {
+            VisualElement row = OptionToggleRow.Build(rowName, toggleName, title, helpText, out toggle);
+            ReplaceHost(hostName, row);
+            return row;
+        }
+
+        private void ReplaceHost(string hostName, VisualElement replacement)
+        {
+            VisualElement host = rootVisualElement.Q<VisualElement>(hostName);
+            if (host == null || host.parent == null || replacement == null)
+            {
+                return;
+            }
+
+            VisualElement parent = host.parent;
+            int index = parent.IndexOf(host);
+            parent.RemoveAt(index);
+            parent.Insert(index, replacement);
+        }
+
         private void CacheElements()
         {
             _sourceListContainer = rootVisualElement.Q<VisualElement>("source-list-container");
@@ -448,30 +710,40 @@ namespace LocSuite.I2Migrator.Editor.UI
             _defaultTableNameField = rootVisualElement.Q<TextField>("default-table-name-field");
             _customTableRegexField = rootVisualElement.Q<TextField>("custom-table-regex-field");
             _assetSearchRootsField = rootVisualElement.Q<TextField>("asset-search-roots-field");
-            _convertParametersToggle = rootVisualElement.Q<Toggle>("convert-parameters-toggle");
-            _preserveExistingToggle = rootVisualElement.Q<Toggle>("preserve-existing-toggle");
-            _removeI2ComponentsToggle = rootVisualElement.Q<Toggle>("remove-i2-components-toggle");
-            _removeI2Warning = rootVisualElement.Q<Label>("remove-i2-warning");
-            _includeDisabledLanguagesToggle = rootVisualElement.Q<Toggle>("include-disabled-languages-toggle");
-            _scanScenesPrefabsToggle = rootVisualElement.Q<Toggle>("scan-scenes-prefabs-toggle");
-            _scanCSharpScriptsToggle = rootVisualElement.Q<Toggle>("scan-csharp-scripts-toggle");
+            if (_removeI2Warning == null)
+            {
+                _removeI2Warning = rootVisualElement.Q<Label>("remove-i2-warning");
+            }
             _newI2CodeField = rootVisualElement.Q<TextField>("new-i2-code-field");
             _newUnityCodeField = rootVisualElement.Q<TextField>("new-unity-code-field");
             _previewStatusLabel = rootVisualElement.Q<Label>("preview-status-label");
             _previewSummaryText = rootVisualElement.Q<Label>("preview-summary-text");
             _previewActionsText = rootVisualElement.Q<Label>("preview-actions-text");
             _previewReviewList = rootVisualElement.Q<VisualElement>("preview-review-list");
+            _previewStateBanner = rootVisualElement.Q<VisualElement>("preview-state-banner");
+            _previewStateTitle = rootVisualElement.Q<Label>("preview-state-title");
+            _previewStateDetails = rootVisualElement.Q<Label>("preview-state-details");
             _previewFreshnessBadge = rootVisualElement.Q<Label>("preview-freshness-badge");
             _previewFreshnessDetails = rootVisualElement.Q<Label>("preview-freshness-details");
             _applyReviewedPlanButton = rootVisualElement.Q<Button>("apply-reviewed-plan-button");
+            _migratePlanSummaryText = rootVisualElement.Q<Label>("migrate-plan-summary-text");
+            _migrateDestructiveIndicator = rootVisualElement.Q<Label>("migrate-destructive-indicator");
+            _migrateManualReviewReminder = rootVisualElement.Q<Label>("migrate-manual-review-reminder");
+            _migrateStaleWarning = rootVisualElement.Q<VisualElement>("migrate-stale-warning");
             _reportStatusBadge = rootVisualElement.Q<Label>("report-status-badge");
             _reportSummaryText = rootVisualElement.Q<Label>("report-summary-text");
             _reportErrorsText = rootVisualElement.Q<Label>("report-errors-text");
             _reportPathsText = rootVisualElement.Q<Label>("report-paths-text");
+            _reportErrorBanner = rootVisualElement.Q<VisualElement>("report-error-banner");
             _reportReviewList = rootVisualElement.Q<VisualElement>("report-review-list");
             _exportReportsButton = rootVisualElement.Q<Button>("export-reports-button");
             _revealReportFolderButton = rootVisualElement.Q<Button>("reveal-report-folder-button");
             _exportStatusLabel = rootVisualElement.Q<Label>("export-status-label");
+            _sourceNextPreviewButton = rootVisualElement.Q<Button>("source-next-preview-button");
+            _previewNextMigrateButton = rootVisualElement.Q<Button>("preview-next-migrate-button");
+            _sourceNextStatusLabel = rootVisualElement.Q<Label>("source-next-status-label");
+            _previewNextStatusLabel = rootVisualElement.Q<Label>("preview-next-status-label");
+            _clearSourcesButton = rootVisualElement.Q<Button>("clear-sources-button");
         }
 
         private void ConfigureStaticControls()
@@ -542,26 +814,43 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 _scanCSharpScriptsToggle.value = defaults.ScanCSharpScripts;
             }
+
+            Foldout advancedFoldout = rootVisualElement.Q<Foldout>("advanced-settings-foldout");
+            if (advancedFoldout != null)
+            {
+                advancedFoldout.value = false;
+            }
+
+            HideHorizontalScroller("source-step-scroll");
+            HideHorizontalScroller("preview-step-scroll");
+            HideHorizontalScroller("migrate-step-scroll");
+            HideHorizontalScroller("report-step-scroll");
+            HideHorizontalScroller("source-list-scroll");
+            HideHorizontalScroller("preview-actions-scroll");
+            HideHorizontalScroller("preview-review-scroll");
+            HideHorizontalScroller("report-review-scroll");
+        }
+
+        private void HideHorizontalScroller(string scrollViewName)
+        {
+            ScrollView scrollView = rootVisualElement.Q<ScrollView>(scrollViewName);
+            if (scrollView != null && scrollView.horizontalScroller != null)
+            {
+                scrollView.horizontalScroller.style.display = DisplayStyle.None;
+            }
         }
 
         private void WireCallbacks()
         {
-            Button browseButton = rootVisualElement.Q<Button>("browse-source-button");
-            if (browseButton != null)
-            {
-                browseButton.clicked += BrowseForSource;
-            }
-
             Button addSourceButton = rootVisualElement.Q<Button>("add-source-path-button");
             if (addSourceButton != null)
             {
                 addSourceButton.clicked += AddManualSourcePath;
             }
 
-            Button clearSourcesButton = rootVisualElement.Q<Button>("clear-sources-button");
-            if (clearSourcesButton != null)
+            if (_clearSourcesButton != null)
             {
-                clearSourcesButton.clicked += ClearSources;
+                _clearSourcesButton.clicked += ClearSources;
             }
 
             Button addOverrideButton = rootVisualElement.Q<Button>("add-locale-override-button");
@@ -573,12 +862,33 @@ namespace LocSuite.I2Migrator.Editor.UI
             Button runDryRunButton = rootVisualElement.Q<Button>("run-dry-run-button");
             if (runDryRunButton != null)
             {
-                runDryRunButton.clicked += RunDryRunPreview;
+                runDryRunButton.clicked += RunPreviewFromPreviewStep;
+            }
+
+            if (_sourceNextPreviewButton != null)
+            {
+                _sourceNextPreviewButton.clicked += RunPreviewFromSourceStep;
+            }
+
+            if (_previewNextMigrateButton != null)
+            {
+                _previewNextMigrateButton.clicked += ContinueToMigrate;
             }
 
             if (_applyReviewedPlanButton != null)
             {
                 _applyReviewedPlanButton.clicked += ApplyReviewedPlan;
+            }
+
+            WireNavigationButton("preview-back-source-button", 0);
+            WireNavigationButton("migrate-back-preview-button", 1);
+            WireNavigationButton("report-back-source-button", 0);
+            WireNavigationButton("report-view-preview-button", 1);
+
+            Button rerunPreviewButton = rootVisualElement.Q<Button>("migrate-rerun-preview-button");
+            if (rerunPreviewButton != null)
+            {
+                rerunPreviewButton.clicked += RunPreviewFromMigrateStep;
             }
 
             if (_exportReportsButton != null)
@@ -597,15 +907,25 @@ namespace LocSuite.I2Migrator.Editor.UI
                 Button stepButton = rootVisualElement.Q<Button>(StepButtonNames[i]);
                 if (stepButton != null)
                 {
+                    stepButton.focusable = true;
                     stepButton.clicked += () => SetStep(capturedIndex);
                 }
             }
 
-            RegisterOptionField(_outputDirectoryField);
-            RegisterOptionField(_reportOutputDirectoryField);
+            if (_sourceAssetObjectField != null)
+            {
+                _sourceAssetObjectField.RegisterValueChangedCallback(AddObjectFieldSource);
+            }
+
+            RegisterManualSourceCallbacks();
+            RegisterEnterKey(_newI2CodeField, AddLocaleOverride);
+            RegisterEnterKey(_newUnityCodeField, AddLocaleOverride);
+
+            RegisterOutputDirectoryCallbacks();
+            RegisterReportDirectoryCallbacks();
+            RegisterAssetSearchRootsCallbacks();
             RegisterOptionField(_defaultTableNameField);
             RegisterOptionField(_customTableRegexField);
-            RegisterOptionField(_assetSearchRootsField);
             RegisterOptionField(_splitStrategyField);
             RegisterOptionField(_convertParametersToggle);
             RegisterOptionField(_preserveExistingToggle);
@@ -621,6 +941,83 @@ namespace LocSuite.I2Migrator.Editor.UI
                     RefreshWorkflowState();
                 });
             }
+        }
+
+        private void WireNavigationButton(string buttonName, int stepIndex)
+        {
+            Button button = rootVisualElement.Q<Button>(buttonName);
+            if (button != null)
+            {
+                button.clicked += () => SetStep(stepIndex);
+            }
+        }
+
+        private void RegisterManualSourceCallbacks()
+        {
+            if (_manualSourcePathField == null)
+            {
+                return;
+            }
+
+            _manualSourcePathField.RegisterValueChangedCallback(_ =>
+            {
+                ValidateManualSourceInputLive();
+                RefreshWorkflowState();
+            });
+            RegisterEnterKey(_manualSourcePathField, AddManualSourcePath);
+        }
+
+        private void RegisterOutputDirectoryCallbacks()
+        {
+            if (_outputDirectoryField != null)
+            {
+                _outputDirectoryField.RegisterValueChangedCallback(_ =>
+                {
+                    _outputPickerError = string.Empty;
+                    HandleOptionInputChanged();
+                });
+            }
+        }
+
+        private void RegisterReportDirectoryCallbacks()
+        {
+            if (_reportOutputDirectoryField != null)
+            {
+                _reportOutputDirectoryField.RegisterValueChangedCallback(_ =>
+                {
+                    _reportPickerError = string.Empty;
+                    HandleOptionInputChanged();
+                });
+            }
+        }
+
+        private void RegisterAssetSearchRootsCallbacks()
+        {
+            if (_assetSearchRootsField != null)
+            {
+                _assetSearchRootsField.RegisterValueChangedCallback(_ =>
+                {
+                    _assetRootsPickerError = string.Empty;
+                    HandleOptionInputChanged();
+                });
+            }
+        }
+
+        private static void RegisterEnterKey(TextField field, Action action)
+        {
+            if (field == null || action == null)
+            {
+                return;
+            }
+
+            field.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+                {
+                    action();
+                    evt.StopPropagation();
+                }
+            });
         }
 
         private void RegisterOptionField(TextField field)
@@ -684,15 +1081,423 @@ namespace LocSuite.I2Migrator.Editor.UI
             return AssetDatabase.LoadAssetAtPath<T>(assetPath);
         }
 
-        private void BrowseForSource()
+        private bool NormalizePickedSourcePath(string selectedPath, out string normalizedPath, out string errorMessage)
         {
-            string selected = EditorUtility.OpenFilePanel(
-                "Choose an I2 source",
-                "Assets",
-                "asset,prefab,unity,csv,tsv,txt");
-            if (!string.IsNullOrEmpty(selected))
+            bool valid = TryNormalizeSourcePath(selectedPath, out normalizedPath, out errorMessage);
+            _sourceInputError = valid ? string.Empty : errorMessage;
+            return valid;
+        }
+
+        private bool NormalizePickedOutputFolder(string selectedPath, out string normalizedPath, out string errorMessage)
+        {
+            bool valid = TryNormalizeFolderPath(selectedPath, true, "Unity output folder", out normalizedPath, out errorMessage);
+            _outputPickerError = valid ? string.Empty : errorMessage;
+            return valid;
+        }
+
+        private bool NormalizePickedReportFolder(string selectedPath, out string normalizedPath, out string errorMessage)
+        {
+            bool valid = TryNormalizeFolderPath(selectedPath, false, "Report folder", out normalizedPath, out errorMessage);
+            _reportPickerError = valid ? string.Empty : errorMessage;
+            return valid;
+        }
+
+        private bool NormalizePickedAssetSearchRoot(string selectedPath, out string normalizedPath, out string errorMessage)
+        {
+            bool valid = TryNormalizeFolderPath(selectedPath, true, "Asset search root", out normalizedPath, out errorMessage);
+            _assetRootsPickerError = valid ? string.Empty : errorMessage;
+            return valid;
+        }
+
+        private static bool TryNormalizeFolderPath(
+            string selectedPath,
+            bool projectAssetsOnly,
+            string fieldDescription,
+            out string normalizedPath,
+            out string errorMessage)
+        {
+            normalizedPath = string.Empty;
+            errorMessage = string.Empty;
+            if (string.IsNullOrEmpty(selectedPath))
             {
-                AddSourcePath(selected);
+                errorMessage = fieldDescription + " picker was cancelled.";
+                return false;
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(selectedPath);
+            }
+            catch (Exception ex)
+            {
+                errorMessage = fieldDescription + " is not a valid folder path: " + ex.Message;
+                return false;
+            }
+
+            string projectRelative;
+            if (TryGetProjectAssetRelativePath(fullPath, out projectRelative))
+            {
+                normalizedPath = projectRelative;
+                return true;
+            }
+
+            if (projectAssetsOnly)
+            {
+                errorMessage = fieldDescription + " must stay inside this project's Assets folder. The existing text was kept.";
+                return false;
+            }
+
+            normalizedPath = fullPath.Replace('\\', '/');
+            return true;
+        }
+
+        private static bool TryNormalizeSourcePath(string inputPath, out string normalizedPath, out string errorMessage)
+        {
+            normalizedPath = string.Empty;
+            errorMessage = string.Empty;
+            string input = inputPath != null ? inputPath.Trim() : string.Empty;
+            if (input.Length == 0)
+            {
+                errorMessage = "Enter or browse to an I2 source path.";
+                return false;
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.IsPathRooted(input)
+                    ? Path.GetFullPath(input)
+                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), input.Replace('/', Path.DirectorySeparatorChar)));
+            }
+            catch (Exception ex)
+            {
+                errorMessage = "The I2 source path is not valid: " + ex.Message;
+                return false;
+            }
+
+            string extension = Path.GetExtension(fullPath);
+            if (!SupportedSourceExtensions.Contains(extension))
+            {
+                errorMessage = "Unsupported I2 source type '" + extension + "'. Use .asset, .prefab, .unity, .csv, .tsv, or .txt.";
+                return false;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                errorMessage = "I2 source file was not found: " + input;
+                return false;
+            }
+
+            string projectRelative;
+            if (TryGetProjectAssetRelativePath(fullPath, out projectRelative))
+            {
+                normalizedPath = projectRelative;
+            }
+            else
+            {
+                normalizedPath = fullPath.Replace('\\', '/');
+            }
+
+            return true;
+        }
+
+        private static bool TryGetProjectAssetRelativePath(string fullPath, out string projectRelativePath)
+        {
+            projectRelativePath = null;
+            try
+            {
+                string projectRoot = Path.GetFullPath(Directory.GetCurrentDirectory()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string assetsRoot = Path.Combine(projectRoot, "Assets").TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string candidate = Path.GetFullPath(fullPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                StringComparison comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (string.Equals(candidate, assetsRoot, comparison))
+                {
+                    projectRelativePath = "Assets";
+                    return true;
+                }
+
+                string prefix = assetsRoot + Path.DirectorySeparatorChar;
+                if (candidate.StartsWith(prefix, comparison))
+                {
+                    projectRelativePath = "Assets/" + candidate.Substring(prefix.Length).Replace('\\', '/');
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                projectRelativePath = null;
+            }
+
+            return false;
+        }
+
+        private void ValidateManualSourceInputLive()
+        {
+            if (_manualSourcePathField == null)
+            {
+                return;
+            }
+
+            string value = _manualSourcePathField.value;
+            if (string.IsNullOrEmpty(value))
+            {
+                _sourceInputError = string.Empty;
+                return;
+            }
+
+            string normalized;
+            string error;
+            _sourceInputError = TryValidateSourceInput(value, out normalized, out error) ? string.Empty : error;
+        }
+
+        private bool TryValidateSourceInput(string inputPath, out string normalizedPath, out string errorMessage)
+        {
+            if (!TryNormalizeSourcePath(inputPath, out normalizedPath, out errorMessage))
+            {
+                return false;
+            }
+
+            if (_sourcePaths.Contains(normalizedPath))
+            {
+                errorMessage = "This I2 source is already in the ordered source list.";
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool ValidateMigrationInputs()
+        {
+            _inputValidationErrors.Clear();
+
+            string sourceError = ValidateSourceList();
+            if (!string.IsNullOrEmpty(sourceError))
+            {
+                _inputValidationErrors.Add(sourceError);
+            }
+
+            string outputError = ValidateOutputDirectory();
+            if (!string.IsNullOrEmpty(outputError))
+            {
+                _inputValidationErrors.Add(outputError);
+            }
+
+            string regexError = ValidateCustomRegex();
+            if (!string.IsNullOrEmpty(regexError))
+            {
+                _inputValidationErrors.Add(regexError);
+            }
+
+            string rootsError = ValidateAssetSearchRoots();
+            if (!string.IsNullOrEmpty(rootsError))
+            {
+                _inputValidationErrors.Add(rootsError);
+            }
+
+            string reportError = ValidateReportDirectory();
+            if (!string.IsNullOrEmpty(reportError))
+            {
+                _inputValidationErrors.Add(reportError);
+            }
+
+            UpdateInlineValidationErrors(sourceError, outputError, regexError, rootsError, reportError);
+            return _inputValidationErrors.Count == 0;
+        }
+
+        private string ValidateSourceList()
+        {
+            if (_sourcePaths.Count == 0)
+            {
+                return "Add at least one I2 source.";
+            }
+
+            for (int i = 0; i < _sourcePaths.Count; i++)
+            {
+                string fullPath = ResolveFullPath(_sourcePaths[i]);
+                if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
+                {
+                    return "I2 source file is missing: " + _sourcePaths[i];
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private string ValidateOutputDirectory()
+        {
+            string value = _outputDirectoryField != null ? _outputDirectoryField.value.Trim().Replace('\\', '/') : string.Empty;
+            if (value.Length == 0)
+            {
+                return "Unity output folder is required.";
+            }
+
+            if (!IsProjectAssetsPath(value))
+            {
+                return "Unity output folder must be a project path inside Assets/.";
+            }
+
+            if (ContainsInvalidPathCharacters(value))
+            {
+                return "Unity output folder contains invalid path characters.";
+            }
+
+            return string.Empty;
+        }
+
+        private string ValidateReportDirectory()
+        {
+            string value = _reportOutputDirectoryField != null ? _reportOutputDirectoryField.value.Trim() : string.Empty;
+            if (value.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            if (ContainsInvalidPathCharacters(value))
+            {
+                return "Report folder contains invalid path characters.";
+            }
+
+            try
+            {
+                if (Path.IsPathRooted(value))
+                {
+                    Path.GetFullPath(value);
+                }
+                else
+                {
+                    Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), value.Replace('/', Path.DirectorySeparatorChar)));
+                }
+            }
+            catch (Exception ex)
+            {
+                return "Report folder is not a valid path: " + ex.Message;
+            }
+
+            return string.Empty;
+        }
+
+        private string ValidateCustomRegex()
+        {
+            if (ParseSplitStrategy(_splitStrategyField != null ? _splitStrategyField.value : null) != TableSplitStrategy.CustomRegex)
+            {
+                return string.Empty;
+            }
+
+            string pattern = _customTableRegexField != null ? _customTableRegexField.value.Trim() : string.Empty;
+            if (pattern.Length == 0)
+            {
+                return "Custom table regex is required when Table split is CustomRegex.";
+            }
+
+            try
+            {
+                new Regex(pattern);
+            }
+            catch (Exception ex)
+            {
+                return "Custom table regex is invalid: " + ex.Message;
+            }
+
+            return string.Empty;
+        }
+
+        private string ValidateAssetSearchRoots()
+        {
+            string value = _assetSearchRootsField != null ? _assetSearchRootsField.value : string.Empty;
+            List<string> roots = ParseAssetSearchRoots(value);
+            for (int i = 0; i < roots.Count; i++)
+            {
+                string root = roots[i];
+                if (!IsProjectAssetsPath(root))
+                {
+                    return "Asset search roots must be comma-separated project folders inside Assets/. Invalid root: " + root;
+                }
+
+                if (ContainsInvalidPathCharacters(root))
+                {
+                    return "Asset search root contains invalid path characters: " + root;
+                }
+
+                string fullPath = ResolveFullPath(root);
+                if (string.IsNullOrEmpty(fullPath) || !Directory.Exists(fullPath))
+                {
+                    return "Asset search root folder was not found: " + root;
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private void UpdateInlineValidationErrors(
+            string sourceError,
+            string outputError,
+            string regexError,
+            string rootsError,
+            string reportError)
+        {
+            string displayedSourceError = !string.IsNullOrEmpty(_sourceInputError) ? _sourceInputError : sourceError;
+            if (_sourcePathPicker != null)
+            {
+                _sourcePathPicker.SetError(displayedSourceError);
+            }
+
+            if (_outputDirectoryPicker != null)
+            {
+                _outputDirectoryPicker.SetError(!string.IsNullOrEmpty(_outputPickerError) ? _outputPickerError : outputError);
+            }
+
+            if (_reportDirectoryPicker != null)
+            {
+                _reportDirectoryPicker.SetError(!string.IsNullOrEmpty(_reportPickerError) ? _reportPickerError : reportError);
+            }
+
+            if (_assetSearchRootsPicker != null)
+            {
+                _assetSearchRootsPicker.SetError(!string.IsNullOrEmpty(_assetRootsPickerError) ? _assetRootsPickerError : rootsError);
+            }
+
+            Label regexErrorLabel = rootVisualElement.Q<Label>("custom-regex-inline-error");
+            if (regexErrorLabel != null)
+            {
+                regexErrorLabel.text = regexError ?? string.Empty;
+                regexErrorLabel.style.display = string.IsNullOrEmpty(regexError) ? DisplayStyle.None : DisplayStyle.Flex;
+            }
+        }
+
+        private static bool IsProjectAssetsPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || Path.IsPathRooted(path) || path.IndexOf(':') >= 0)
+            {
+                return false;
+            }
+
+            string normalized = path.Trim().Replace('\\', '/').TrimEnd('/');
+            return string.Equals(normalized, "Assets", StringComparison.Ordinal) ||
+                   normalized.StartsWith("Assets/", StringComparison.Ordinal);
+        }
+
+        private static bool ContainsInvalidPathCharacters(string path)
+        {
+            return !string.IsNullOrEmpty(path) && path.IndexOfAny(Path.GetInvalidPathChars()) >= 0;
+        }
+
+        private static string ResolveFullPath(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return Path.IsPathRooted(path)
+                    ? Path.GetFullPath(path)
+                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), path.Replace('/', Path.DirectorySeparatorChar)));
+            }
+            catch (Exception)
+            {
+                return string.Empty;
             }
         }
 
@@ -706,26 +1511,57 @@ namespace LocSuite.I2Migrator.Editor.UI
             if (AddSourcePath(_manualSourcePathField.value))
             {
                 _manualSourcePathField.value = string.Empty;
+                _sourceInputError = string.Empty;
+                RefreshWorkflowState();
             }
         }
 
         private bool AddSourcePath(string sourcePath)
         {
-            if (string.IsNullOrEmpty(sourcePath))
+            string normalized;
+            string error;
+            if (!TryValidateSourceInput(sourcePath, out normalized, out error))
             {
-                return false;
-            }
-
-            string normalized = sourcePath.Trim().Replace('\\', '/');
-            if (normalized.Length == 0 || _sourcePaths.Contains(normalized))
-            {
+                _sourceInputError = error;
+                RefreshWorkflowState();
                 return false;
             }
 
             _sourcePaths.Add(normalized);
+            _sourceInputError = string.Empty;
             RebuildSourceList();
             RefreshWorkflowState();
             return true;
+        }
+
+        private void AddObjectFieldSource(ChangeEvent<UnityEngine.Object> change)
+        {
+            UnityEngine.Object selected = change != null ? change.newValue : null;
+            if (selected == null)
+            {
+                return;
+            }
+
+            string assetPath = AssetDatabase.GetAssetPath(selected);
+            if (string.IsNullOrEmpty(assetPath))
+            {
+                _sourceInputError = "Pick a project asset. Scene objects and unsaved objects cannot be migration sources.";
+                RefreshWorkflowState();
+                return;
+            }
+
+            string extension = Path.GetExtension(assetPath);
+            if (!SupportedSourceExtensions.Contains(extension))
+            {
+                _sourceInputError = "Unsupported project asset type '" + extension + "'. Use .asset, .prefab, .unity, .csv, .tsv, or .txt.";
+                RefreshWorkflowState();
+                return;
+            }
+
+            if (AddSourcePath(assetPath) && _sourceAssetObjectField != null)
+            {
+                _sourceAssetObjectField.SetValueWithoutNotify(null);
+            }
         }
 
         private void ClearSources()
@@ -772,6 +1608,11 @@ namespace LocSuite.I2Migrator.Editor.UI
             if (_sourceEmptyLabel != null)
             {
                 _sourceEmptyLabel.style.display = _sourcePaths.Count == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (_clearSourcesButton != null)
+            {
+                _clearSourcesButton.SetEnabled(_sourcePaths.Count > 0);
             }
         }
 
@@ -975,6 +1816,55 @@ namespace LocSuite.I2Migrator.Editor.UI
                 : "Non-destructive default: I2 components stay in place unless you explicitly enable removal.";
         }
 
+        private void RunPreviewFromSourceStep()
+        {
+            if (!ValidateMigrationInputs())
+            {
+                RefreshWorkflowState();
+                return;
+            }
+
+            RunDryRunPreview();
+            SetStep(1);
+        }
+
+        private void RunPreviewFromPreviewStep()
+        {
+            if (!ValidateMigrationInputs())
+            {
+                SetStep(0);
+                RefreshWorkflowState();
+                return;
+            }
+
+            RunDryRunPreview();
+        }
+
+        private void RunPreviewFromMigrateStep()
+        {
+            if (!ValidateMigrationInputs())
+            {
+                SetStep(0);
+                RefreshWorkflowState();
+                return;
+            }
+
+            RunDryRunPreview();
+            SetStep(1);
+        }
+
+        private void ContinueToMigrate()
+        {
+            if (IsPreviewCurrent())
+            {
+                SetStep(2);
+            }
+            else
+            {
+                RefreshWorkflowState();
+            }
+        }
+
         private void SetStep(int stepIndex)
         {
             if (stepIndex < 0 || stepIndex >= StepPanelNames.Length)
@@ -1001,10 +1891,58 @@ namespace LocSuite.I2Migrator.Editor.UI
 
         private void RefreshWorkflowState()
         {
+            bool inputsValid = ValidateMigrationInputs();
             bool current = IsPreviewCurrent();
             if (_applyReviewedPlanButton != null)
             {
                 _applyReviewedPlanButton.SetEnabled(current);
+            }
+
+            if (_sourceNextPreviewButton != null)
+            {
+                _sourceNextPreviewButton.SetEnabled(inputsValid);
+            }
+
+            if (_sourceNextStatusLabel != null)
+            {
+                _sourceNextStatusLabel.text = inputsValid
+                    ? "Ready. Preview is read-only and preserves every input."
+                    : string.Join(" ", _inputValidationErrors);
+            }
+
+            Button runDryRunButton = rootVisualElement.Q<Button>("run-dry-run-button");
+            if (runDryRunButton != null)
+            {
+                runDryRunButton.SetEnabled(inputsValid);
+            }
+
+            if (_previewNextMigrateButton != null)
+            {
+                _previewNextMigrateButton.SetEnabled(current);
+            }
+
+            if (_previewNextStatusLabel != null)
+            {
+                if (!inputsValid)
+                {
+                    _previewNextStatusLabel.text = "Return to Source and fix the highlighted input before continuing.";
+                }
+                else if (_lastDryRunResult == null)
+                {
+                    _previewNextStatusLabel.text = "Run a dry-run preview before continuing.";
+                }
+                else if (!_lastDryRunResult.Succeeded)
+                {
+                    _previewNextStatusLabel.text = "Fix the preview errors before continuing.";
+                }
+                else if (!current)
+                {
+                    _previewNextStatusLabel.text = "Preview is stale. Re-run it before continuing.";
+                }
+                else
+                {
+                    _previewNextStatusLabel.text = "Preview is current. Nothing has been written.";
+                }
             }
 
             if (_previewFreshnessBadge != null)
@@ -1020,6 +1958,10 @@ namespace LocSuite.I2Migrator.Editor.UI
                 {
                     _previewFreshnessDetails.text = "The sources and plan-affecting options still match the reviewed dry run.";
                 }
+                else if (!inputsValid)
+                {
+                    _previewFreshnessDetails.text = "Migration is blocked: " + string.Join(" ", _inputValidationErrors);
+                }
                 else if (_lastDryRunResult != null && !_lastDryRunResult.Succeeded)
                 {
                     _previewFreshnessDetails.text = "The last preview did not succeed. Fix the problem and run it again.";
@@ -1034,6 +1976,8 @@ namespace LocSuite.I2Migrator.Editor.UI
                 }
             }
 
+            UpdateMigratePanel(current);
+
             if (_exportReportsButton != null)
             {
                 _exportReportsButton.SetEnabled(_activePlan != null);
@@ -1042,6 +1986,11 @@ namespace LocSuite.I2Migrator.Editor.UI
             if (_revealReportFolderButton != null)
             {
                 _revealReportFolderButton.SetEnabled(true);
+            }
+
+            if (_exportStatusLabel != null && _activePlan == null)
+            {
+                _exportStatusLabel.text = ExportReportsDisabledReason;
             }
         }
 
@@ -1068,7 +2017,9 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 _previewSummaryText.text = plan != null
                     ? BuildSummaryText(plan.Summary)
-                    : "No plan is available yet.";
+                    : result != null && result.Errors.Count > 0
+                        ? "Errors\n" + string.Join("\n", result.Errors)
+                        : "No plan is available yet.";
             }
 
             if (_previewActionsText != null)
@@ -1078,7 +2029,128 @@ namespace LocSuite.I2Migrator.Editor.UI
                     : string.Empty;
             }
 
+            UpdatePreviewState(result, plan);
             PopulateReviewList(_previewReviewList, plan != null ? plan.ManualReviewItems : null);
+        }
+
+        private void UpdatePreviewState(MigrationResult result, MigrationPlan plan)
+        {
+            if (_previewStateBanner == null || _previewStateTitle == null || _previewStateDetails == null)
+            {
+                return;
+            }
+
+            _previewStateBanner.RemoveFromClassList("locsuite-state-empty");
+            _previewStateBanner.RemoveFromClassList("locsuite-state-ready");
+            _previewStateBanner.RemoveFromClassList("locsuite-state-warning");
+            _previewStateBanner.RemoveFromClassList("locsuite-state-no-change");
+            _previewStateBanner.RemoveFromClassList("locsuite-state-error");
+
+            if (result == null)
+            {
+                _previewStateBanner.AddToClassList("locsuite-state-empty");
+                _previewStateTitle.text = "No preview yet";
+                _previewStateDetails.text = "Run a dry-run preview to inspect the planned migration. Nothing is written.";
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                _previewStateBanner.AddToClassList("locsuite-state-error");
+                _previewStateTitle.text = "Preview needs attention";
+                _previewStateDetails.text = result.Errors.Count > 0
+                    ? string.Join("\n", result.Errors)
+                    : "The dry-run preview did not complete.";
+                return;
+            }
+
+            if (plan != null && !PlanHasVisibleChanges(plan))
+            {
+                _previewStateBanner.AddToClassList("locsuite-state-no-change");
+                _previewStateTitle.text = "No changes planned";
+                _previewStateDetails.text = "The reviewed sources produced zero adds, updates, and component rewrites. You can still inspect the plan or export reports.";
+                return;
+            }
+
+            int reviewCount = plan != null && plan.ManualReviewItems != null ? plan.ManualReviewItems.Count : 0;
+            if (reviewCount > 0)
+            {
+                _previewStateBanner.AddToClassList("locsuite-state-warning");
+                _previewStateTitle.text = "Ready with manual review";
+                _previewStateDetails.text = reviewCount.ToString(CultureInfo.InvariantCulture) +
+                    " item(s) need a human decision. Review them before applying the plan.";
+            }
+            else
+            {
+                _previewStateBanner.AddToClassList("locsuite-state-ready");
+                _previewStateTitle.text = "Preview ready";
+                _previewStateDetails.text = "The exact reviewed plan is ready. Nothing was written during preview.";
+            }
+        }
+
+        private static bool PlanHasVisibleChanges(MigrationPlan plan)
+        {
+            if (plan == null || plan.Summary == null)
+            {
+                return false;
+            }
+
+            MigrationPlanSummary summary = plan.Summary;
+            return summary.LocalesCreate > 0 ||
+                   summary.TablesCreate > 0 ||
+                   summary.EntriesAdd > 0 ||
+                   summary.EntriesUpdate > 0 ||
+                   summary.ComponentsMigrate > 0;
+        }
+
+        private void UpdateMigratePanel(bool previewCurrent)
+        {
+            MigrationPlan plan = _lastDryRunResult != null ? _lastDryRunResult.Plan : null;
+            if (_migratePlanSummaryText != null)
+            {
+                if (plan == null)
+                {
+                    _migratePlanSummaryText.text = "No reviewed plan is available yet.";
+                }
+                else
+                {
+                    MigrationPlanSummary summary = plan.Summary;
+                    _migratePlanSummaryText.text =
+                        "Sources: " + Count(plan.Sources != null ? plan.Sources.Count : _lastPreviewSources.Count) + "\n" +
+                        "Destination folder: " + DisplayValue(plan.OptionsSnapshot != null ? plan.OptionsSnapshot.OutputDirectory : string.Empty) + "\n" +
+                        "Locales planned: " + Count(plan.Locales != null ? plan.Locales.Count : 0) +
+                        "   Tables planned: " + Count(plan.Tables != null ? plan.Tables.Count : 0) + "\n" +
+                        "Entries planned: " + Count(plan.Entries != null ? plan.Entries.Count : 0) +
+                        "   Components planned: " + Count(plan.Components != null ? plan.Components.Count : 0) + "\n" +
+                        "Writes: locales create " + Count(summary.LocalesCreate) +
+                        ", tables create " + Count(summary.TablesCreate) +
+                        ", entries add " + Count(summary.EntriesAdd) +
+                        ", entries update " + Count(summary.EntriesUpdate) +
+                        ", components migrate " + Count(summary.ComponentsMigrate);
+                }
+            }
+
+            bool destructive = plan != null && plan.OptionsSnapshot != null && plan.OptionsSnapshot.RemoveI2ComponentsAfterMigration;
+            if (_migrateDestructiveIndicator != null)
+            {
+                _migrateDestructiveIndicator.text = destructive
+                    ? "Destructive I2 removal is part of the reviewed plan."
+                    : "Safe mode: I2 components stay in place after migration.";
+            }
+
+            int manualReviewCount = plan != null && plan.ManualReviewItems != null ? plan.ManualReviewItems.Count : 0;
+            if (_migrateManualReviewReminder != null)
+            {
+                _migrateManualReviewReminder.text = manualReviewCount > 0
+                    ? "Manual review reminder: " + manualReviewCount.ToString(CultureInfo.InvariantCulture) +
+                      " unresolved item(s) remain visible in Preview and Report. Applying the plan does not hide them."
+                    : "Manual review: no unresolved items in the reviewed plan.";
+            }
+
+            if (_migrateStaleWarning != null)
+            {
+                _migrateStaleWarning.style.display = previewCurrent ? DisplayStyle.None : DisplayStyle.Flex;
+            }
         }
 
         private void UpdateReportPanel(MigrationResult result)
@@ -1111,6 +2183,8 @@ namespace LocSuite.I2Migrator.Editor.UI
                 _reportStatusBadge.EnableInClassList(ErrorBadgeClass, error);
             }
 
+            UpdateReportKpis(result, plan);
+
             if (_reportSummaryText != null)
             {
                 if (result == null)
@@ -1123,11 +2197,15 @@ namespace LocSuite.I2Migrator.Editor.UI
                 }
             }
 
+            bool hasErrors = result != null && result.Errors.Count > 0;
             if (_reportErrorsText != null)
             {
-                _reportErrorsText.text = result != null && result.Errors.Count > 0
-                    ? "Errors\n" + string.Join("\n", result.Errors)
-                    : string.Empty;
+                _reportErrorsText.text = hasErrors ? string.Join("\n", result.Errors) : string.Empty;
+            }
+
+            if (_reportErrorBanner != null)
+            {
+                _reportErrorBanner.style.display = hasErrors ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             if (_reportPathsText != null)
@@ -1145,7 +2223,34 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
 
             PopulateReviewList(_reportReviewList, plan != null ? plan.ManualReviewItems : null);
-            RefreshWorkflowState();
+        }
+
+        private void UpdateReportKpis(MigrationResult result, MigrationPlan plan)
+        {
+            SetLabelText("report-kpi-run-value", result == null ? "None" : result.DryRun ? "Dry-run" : "Migration");
+            if (plan == null || plan.Summary == null)
+            {
+                SetLabelText("report-kpi-locales-value", "0");
+                SetLabelText("report-kpi-tables-value", "0");
+                SetLabelText("report-kpi-entries-value", "0");
+                SetLabelText("report-kpi-review-value", "0");
+                return;
+            }
+
+            MigrationPlanSummary summary = plan.Summary;
+            SetLabelText("report-kpi-locales-value", Count(summary.LocalesCreate) + " new / " + Count(summary.LocalesReuse) + " reused");
+            SetLabelText("report-kpi-tables-value", Count(summary.TablesCreate) + " new / " + Count(summary.TablesReuse) + " reused");
+            SetLabelText("report-kpi-entries-value", Count(summary.EntriesAdd) + " add / " + Count(summary.EntriesUpdate) + " update");
+            SetLabelText("report-kpi-review-value", Count(plan.ManualReviewItems != null ? plan.ManualReviewItems.Count : 0));
+        }
+
+        private void SetLabelText(string elementName, string text)
+        {
+            Label label = rootVisualElement.Q<Label>(elementName);
+            if (label != null)
+            {
+                label.text = text;
+            }
         }
 
         private void PopulateReviewList(VisualElement container, List<ManualReviewItem> items)
@@ -1164,8 +2269,7 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return;
             }
 
-            int count = Math.Min(items.Count, 200);
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < items.Count; i++)
             {
                 ManualReviewItem item = items[i];
                 VisualElement row = new VisualElement();
@@ -1194,14 +2298,6 @@ namespace LocSuite.I2Migrator.Editor.UI
                 row.Add(detailLabel);
 
                 container.Add(row);
-            }
-
-            if (items.Count > count)
-            {
-                Label more = new Label("Showing " + count.ToString(CultureInfo.InvariantCulture) + " of " +
-                                       items.Count.ToString(CultureInfo.InvariantCulture) + " review items. Export the report for the full list.");
-                more.AddToClassList("locsuite-empty-label");
-                container.Add(more);
             }
         }
 
@@ -1452,10 +2548,8 @@ namespace LocSuite.I2Migrator.Editor.UI
 
             try
             {
-                string fullPath = Path.IsPathRooted(sourcePath)
-                    ? Path.GetFullPath(sourcePath)
-                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), sourcePath.Replace('/', Path.DirectorySeparatorChar)));
-                if (!File.Exists(fullPath))
+                string fullPath = ResolveFullPath(sourcePath);
+                if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
                 {
                     return fingerprint;
                 }
