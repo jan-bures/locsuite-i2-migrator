@@ -127,8 +127,9 @@ The repo ships [`scripts/run-i2-migration.ps1`](../scripts/run-i2-migration.ps1)
 
 ```powershell
 # Dry run against the bundled synthetic fixture inside TestProject
+# (relative -Sources paths resolve from -ProjectPath, or pass an absolute path)
 powershell -ExecutionPolicy Bypass -File scripts/run-i2-migration.ps1 `
-    -Sources "Packages/dev.janbures.locsuite.i2-migrator/Tests/Editor/Fixtures/synthetic_i2_languages.asset" `
+    -Sources "../Packages/dev.janbures.locsuite.i2-migrator/Tests/Editor/Fixtures/synthetic_i2_languages.asset" `
     -NoScanScenes -NoScanScripts `
     -ReportDir "$env:TEMP\locsuite-dry-run"
 
