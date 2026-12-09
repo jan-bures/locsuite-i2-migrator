@@ -1124,16 +1124,57 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Directory.CreateDirectory(resourcesDirectory);
             AssetDatabase.Refresh();
 
+            Texture2D atlas = new Texture2D(1, 1, TextureFormat.Alpha8, false);
+            atlas.name = "SyntheticFontAtlas";
+            atlas.SetPixel(0, 0, Color.white);
+            atlas.Apply();
+
+            Shader sdfShader = Shader.Find("TextMeshPro/Mobile/Distance Field")
+                ?? Shader.Find("UI/Default")
+                ?? Shader.Find("Hidden/Internal-Colored");
+            Material fontMaterial = new Material(sdfShader);
+            fontMaterial.name = "SyntheticFontMaterial";
+            fontMaterial.SetTexture("_MainTex", atlas);
+
+            TMP_FontAsset fontAsset = ScriptableObject.CreateInstance<TMP_FontAsset>();
+            fontAsset.name = "SyntheticFont";
+            fontAsset.atlasPopulationMode = AtlasPopulationMode.Static;
+            fontAsset.atlasTextures = new[] { atlas };
+            fontAsset.material = fontMaterial;
+
+            SerializedObject serializedFont = new SerializedObject(fontAsset);
+            SerializedProperty fontVersion = serializedFont.FindProperty("m_Version");
+            if (fontVersion != null)
+            {
+                fontVersion.stringValue = "1.1.0";
+                serializedFont.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            string fontAssetPath = _tempRoot + "/Resources/SyntheticFont.asset";
+            AssetDatabase.CreateAsset(fontAsset, fontAssetPath);
+            AssetDatabase.AddObjectToAsset(atlas, fontAsset);
+            AssetDatabase.AddObjectToAsset(fontMaterial, fontAsset);
+            fontAsset.ReadFontAssetDefinition();
+            EditorUtility.SetDirty(fontAsset);
+
             TMP_Settings settings = ScriptableObject.CreateInstance<TMP_Settings>();
             SerializedObject serializedSettings = new SerializedObject(settings);
             SerializedProperty assetVersion = serializedSettings.FindProperty("assetVersion");
             if (assetVersion != null)
             {
                 assetVersion.stringValue = "2";
-                serializedSettings.ApplyModifiedPropertiesWithoutUndo();
             }
 
+            SerializedProperty defaultFont = serializedSettings.FindProperty("m_defaultFontAsset");
+            if (defaultFont != null)
+            {
+                defaultFont.objectReferenceValue = fontAsset;
+            }
+
+            serializedSettings.ApplyModifiedPropertiesWithoutUndo();
+
             AssetDatabase.CreateAsset(settings, _tempRoot + "/Resources/TMP Settings.asset");
+            AssetDatabase.SaveAssets();
         }
 
         private void CreatePrefabFixture()

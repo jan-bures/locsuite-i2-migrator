@@ -7,10 +7,10 @@ LocSuite I2 Migrator moves your **I2 Localization** content into Unity's officia
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.3.11f1` and `6000.6.8f1` |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` |
 | **Dependencies** | `com.unity.localization` **1.5.14**, `com.unity.ugui` **2.0.0** |
 
-The package declares a `6000.0` floor, but it is only *verified* on the two Editor versions listed above. Other Unity 6 releases may work but are untested. The package is Editor-only: it adds zero runtime code and zero player-build cost.
+The package declares a `6000.0` floor and is verified on the three Editor versions listed above. Other Unity 6 releases may work but are untested. The package is Editor-only: it adds zero runtime code and zero player-build cost.
 
 ## Install
 
@@ -81,7 +81,7 @@ For CI, scripted runs, or projects without the Editor window open, invoke the CL
     --report-dir "Reports/Migration"
 ```
 
-The CLI **always runs a dry run first**. Only `--mode execute` writes assets, and it applies that reviewed dry-run plan.
+The CLI **always runs a dry run first**, logs the summary and manual review items, and exports reports before writing assets. Under `--mode execute`, it applies that plan in the same invocation unless `--fail-on-review` aborts first (exit code `2`).
 
 ### Flags
 

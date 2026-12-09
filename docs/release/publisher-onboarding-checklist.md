@@ -18,7 +18,7 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 - [x] `package.json` is valid UTF-8 JSON at version `1.0.0`
 - [x] `"unity": "6000.0"` support floor declared (distinct from verified versions)
 - [x] `"license": "MIT"`, `"com.unity.localization": "1.5.14"`, `"com.unity.ugui": "2.0.0"` dependencies intact
-- [x] `changelogUrl` points at the package `CHANGELOG.md`
+- [x] `changelogUrl` syntax verified locally (points at `Packages/dev.janbures.locsuite.i2-migrator/CHANGELOG.md` on `main`; returns 404 until Section B3 merges to `main` and switches repo public)
 
 ### Documentation & changelog
 
@@ -37,7 +37,7 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 
 - [x] Both asmdefs (`Editor/LocSuite.I2Migrator.Editor.asmdef`, `Tests/Editor/LocSuite.I2Migrator.Editor.Tests.asmdef`) are `includePlatforms: ["Editor"]` only
 - [x] Zero `I2.Loc` compile dependency — no `using I2` directives, no `I2` assembly references
-- [x] Zero idle Editor polling — no `EditorApplication.update` usage (Asset Store Guideline 1.1.m)
+- [x] Zero idle Editor polling — zero `EditorApplication.update` subscriptions in shipping `Editor/` code (`AssemblyGuardTests` uses a temporary probe cleaned up in `finally`)
 - [x] No `AppDomain.CurrentDomain.GetAssemblies` / `GetInstanceID(` reflection workarounds in Editor or test sources
 
 ### Unity asset hygiene
@@ -48,8 +48,8 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 ### Verification runs
 
 - [x] `scripts/verify-release-rc.ps1` passes all static gates
-- [x] `scripts/run-unity-tests.ps1 -UnityVersions "6000.3.11f1,6000.6.8f1" -FailOnAnyWarning` — **304 EditMode tests, 0 failures, 0 warnings**
-- [x] Headless CLI dry-run and execute smoke runs pass on both verified Editor versions
+- [x] `scripts/run-unity-tests.ps1 -UnityVersions "6000.0.85f2,6000.3.11f1,6000.6.8f1"` — **304 EditMode tests, 0 failures, 0 compiler warnings, 0 package warnings** (`6000.0.85f2` and `6000.6.8f1` run in disposable projects without mutating root `TestProject`; fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings)
+- [x] Headless CLI dry-run and execute smoke runs pass on all three verified Editor versions (`6000.0.85f2`, `6000.3.11f1`, `6000.6.8f1`)
 
 ### Media assets on hand
 
@@ -81,6 +81,7 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 - [ ] Push commits and tag **`v1.0.0`** to `jan-bures/locsuite-i2-migrator`
 - [ ] Publish the **GitHub Release** for v1.0.0
 - [ ] Switch repo visibility from **private to public** if ready (required for the public UPM Git URL install path)
+- [ ] Re-verify `package.json` `changelogUrl` returns HTTP 200 after merging to `main` and switching visibility to public
 
 ### B4. Submission & announcements
 

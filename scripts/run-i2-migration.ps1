@@ -80,8 +80,27 @@ if ($Sources.Count -eq 0) {
     throw "No I2 sources specified. Pass -Sources (e.g. -Sources `"Assets/I2/Terms.csv`")."
 }
 
+function Resolve-UnityEditorExe {
+    param([Parameter(Mandatory = $true)][string]$Version)
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:UNITY_EDITORS_DIR)) {
+        $candidates.Add((Join-Path $env:UNITY_EDITORS_DIR "$Version\Editor\Unity.exe"))
+    }
+    $candidates.Add("C:\Program Files\Unity\Hub\Editor\$Version\Editor\Unity.exe")
+    $candidates.Add("D:\Unity\Editors\$Version\Editor\Unity.exe")
+
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return $candidates[0]
+}
+
 if ($UnityExe -eq "") {
-    $UnityExe = "C:\Program Files\Unity\Hub\Editor\$UnityVersion\Editor\Unity.exe"
+    $UnityExe = Resolve-UnityEditorExe -Version $UnityVersion
 }
 if (-not (Test-Path -LiteralPath $UnityExe)) {
     throw "Unity Editor '$UnityVersion' not found at '$UnityExe'. Pass -UnityExe or adjust -UnityVersion."

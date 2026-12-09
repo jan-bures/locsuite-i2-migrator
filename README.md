@@ -16,7 +16,7 @@ LocSuite I2 Migrator handles the migration without requiring a compile-time depe
 - Maps I2 languages to Unity `Locale` assets and creates `StringTableCollection` assets (single table or split by key prefix).
 - Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}` and flags I2-specific plural/gender/callback patterns for manual review.
 - Scans scenes and prefabs for `I2.Loc.Localize` components (`TMP_Text`, legacy `Text`, `Image`, `SpriteRenderer`) and converts them to `LocalizeStringEvent` / `LocalizeSpriteEvent` with a dry-run diff preview first.
-- Always dry-run first: every migration produces a reviewable plan plus `migration-report.json` / `migration-report.md` before touching assets.
+- Always dry-run first: every migration previews the plan first and can emit `migration-report.json` / `migration-report.md` before touching assets (`--fail-on-review` blocks CLI execution when action-required items remain).
 
 ## Two ways to run it
 
@@ -38,16 +38,16 @@ Add via UPM Git URL (or `Packages/manifest.json`):
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.3.11f1` and `6000.6.8f1` |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` |
 | **Dependencies** | `com.unity.localization` **1.5.14**, `com.unity.ugui` **2.0.0** |
 
-The `6000.0` floor is the declared minimum; the tool is *verified* on the two Editor versions listed above. The package is Editor-only — zero runtime overhead, zero player-build cost.
+The `6000.0` floor is the declared minimum; the tool is *verified* on the three Editor versions listed above. The package is Editor-only — zero runtime overhead, zero player-build cost.
 
 ## Status
 
 **v1.0.0 Release Candidate** — feature-complete and verified. See the [changelog](CHANGELOG.md), the [v1.0.0 release notes](docs/release/v1.0.0-release-notes.md), and the [getting-started guide](docs/getting-started.md) to install and run it.
 
-Verification: **304** NUnit EditMode tests with **0** failures and **0** warnings, plus headless CLI smoke runs, all in Unity batchmode on `6000.3.11f1` and `6000.6.8f1`. Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
+Verification: **304** NUnit EditMode tests with **0** failures, **0** compiler warnings, and **0** package warnings, plus headless CLI smoke runs, all in Unity batchmode on `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings). Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
 
 See [`docs/architecture.md`](docs/architecture.md) for the technical design.
 

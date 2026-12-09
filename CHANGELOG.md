@@ -13,7 +13,7 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 
 - **I2 source parsing** — Unity YAML parser for `I2Languages.asset` / `LanguageSource` prefabs and LanguageSource components, plus an RFC-4180 compliant CSV/TSV parser for I2 exports.
 - **Smart Strings converter** — converts I2 `{[PARAM]}` parameter syntax to Unity Smart Strings `{PARAM}` and flags I2-specific patterns (plurals, gender, complex or nested parameters) for manual review.
-- **Deterministic dry-run preview** — a strictly read-only analysis pass that produces a full migration plan and diff before anything is written. The preview goes stale when sources or options change, so you can only ever apply the plan you reviewed.
+- **Deterministic dry-run preview** — in the Editor window, a strictly read-only analysis pass produces a full migration plan and diff that goes stale when sources or options change, so **Apply Reviewed Plan** only applies the exact plan you reviewed. In the CLI, `--mode dry-run` writes no assets; `--mode execute` builds a fresh dry-run preview, logs review items, optionally writes pre-write reports, and honors `--fail-on-review` before writing.
 - **Idempotent Locale & StringTable upsert** — creates and updates `Locale` assets and `StringTableCollection`s (single table, top-level prefix split, or custom regex split) without duplicating entries on rerun.
 - **Scene & prefab migration** — live-component scanning plus a YAML fallback scanner finds `I2.Loc.Localize` bindings (`TMP_Text`, legacy `Text`, `Image`, `SpriteRenderer`) and surgically rewrites them to `LocalizeStringEvent` / `LocalizeSpriteEvent`.
 - **C# callsite scanner** — detects `LocalizationManager.GetTranslation(...)` and related I2 API usage in scripts and reports them as manual review items.
@@ -24,13 +24,13 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 ### Guarantees
 
 - **Zero compile-time dependency on I2 Localization** — all I2 assets and prefabs are parsed via Unity YAML, CSV/TSV text, and `SerializedObject`/reflection inspection of live components. The package compiles and runs without `I2.Loc` assemblies present.
-- **Editor-only footprint** — the entire package lives under an Editor-only `asmdef` (`includePlatforms: ["Editor"]`). Zero runtime code, zero release-build bloat, and zero idle Editor `Update` polling (Asset Store Guideline `1.1.m` compliant).
-- **Non-destructive by default** — dry-run first, explicit apply of the reviewed plan, and I2 component removal is off by default.
+- **Editor-only footprint** — the entire package lives under an Editor-only `asmdef` (`includePlatforms: ["Editor"]`). Zero runtime code, zero release-build bloat, and zero `EditorApplication.update` subscriptions in shipping Editor code (`AssemblyGuardTests` temporarily subscribes a probe and removes it in `finally`).
+- **Non-destructive by default** — dry-run first, explicit reviewed apply in the Editor window (or `--mode execute` with optional `--fail-on-review` pre-write gate in CLI), and I2 component removal is off by default.
 - **Clean-room tested** — the test suite uses synthetic fixtures only; no third-party I2 Localization source code is included or required.
 
 ### Verification
 
-- **304 NUnit EditMode tests**, 0 failures, 0 warnings.
-- Verified in Unity batchmode on Editor versions **6000.3.11f1** and **6000.6.8f1** (declared support floor: Unity **6000.0**+).
+- **304 NUnit EditMode tests**, 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
+- Verified in Unity batchmode on Editor versions **6000.0.85f2**, **6000.3.11f1**, and **6000.6.8f1** (declared support floor: Unity **6000.0**+).
 
 [1.0.0]: https://github.com/jan-bures/locsuite-i2-migrator/releases/tag/v1.0.0

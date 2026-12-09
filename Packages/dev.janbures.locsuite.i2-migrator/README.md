@@ -12,17 +12,17 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 - Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}`.
 - Flags I2-specific constructs (custom plurals/gender, font overrides, callbacks, `LocalizationManager` callsites) in a manual-review report.
 - Scans scenes and prefabs for `I2.Loc.Localize` components and rewrites them to `LocalizeStringEvent` / `LocalizeSpriteEvent`.
-- Always dry-run first: every migration produces a reviewable plan and `migration-report.json` / `migration-report.md` before touching assets.
+- Always dry-run first: every migration previews the plan first and can emit `migration-report.json` / `migration-report.md` before touching assets (`--fail-on-review` blocks CLI execution when action-required items remain).
 
 ## Requirements
 
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.3.11f1` and `6000.6.8f1` (batchmode NUnit EditMode suite, zero compiler warnings) |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (batchmode NUnit EditMode suite, zero compiler or package warnings) |
 | **Dependencies** | `com.unity.localization` 1.5.14, `com.unity.ugui` 2.0.0 |
 
-> The package declares a `6000.0` floor, but it is only *verified* on the two Editor versions listed above. Older 6.x releases may work but are untested.
+> The package declares a `6000.0` floor and is verified on the three Editor versions listed above. Other 6.x patch releases may work but are untested.
 
 ## Install
 
@@ -56,7 +56,7 @@ Invoke in batchmode for CI or scripted runs:
     --report-dir "Reports/Migration"
 ```
 
-The CLI always dry-runs first; `--mode execute` applies the reviewed plan. Key flags:
+The CLI **always runs a dry run first**, logs the summary and manual review items, and exports reports before writing assets. Under `--mode execute`, it applies that plan in the same invocation unless `--fail-on-review` aborts first (exit code `2`). Key flags:
 
 | Flag | Meaning |
 |---|---|
@@ -80,7 +80,7 @@ A PowerShell wrapper is included at [`scripts/run-i2-migration.ps1`](../../scrip
 ## Footprint
 
 - All code lives under `Editor/` in an Editor-only assembly (`includePlatforms: ["Editor"]`). Zero runtime overhead, zero player-build cost.
-- No `EditorApplication.update` polling; all work is event-driven or on-demand.
+- Zero `EditorApplication.update` polling in shipping `Editor/` code; all work is event-driven or on-demand (`AssemblyGuardTests` uses a temporary probe removed in `finally`).
 
 ## License
 

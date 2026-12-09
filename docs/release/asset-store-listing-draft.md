@@ -16,25 +16,25 @@
 | **Category suggestion** | Tools / Localization |
 | **Price** | Free |
 | **License** | MIT |
-| **Unity versions** | 6000.0 and later (verified on 6000.3.11f1 and 6000.6.8f1) |
+| **Unity versions** | 6000.0 and later (verified on 6000.0.85f2, 6000.3.11f1, and 6000.6.8f1) |
 
 ## Description (portal-ready draft)
 
 I2 Localization has not been updated since September 2024, and its Google Sheets sync is broken. Moving an existing project to Unity's official Localization package by hand means converting hundreds of terms, language codes, parameter syntax, and every `Localize` component in your scenes and prefabs — slow and easy to get wrong.
 
-**LocSuite I2 Migrator does the migration for you.** It reads your I2 sources, shows you a complete preview of what will change, and only writes assets after you approve the exact plan.
+**LocSuite I2 Migrator handles the migration for you.** In the Editor window, it reads your I2 sources, shows a read-only preview of every planned change, and only writes assets after you click **Apply Reviewed Plan** on that exact preview. In headless CLI mode (`--mode dry-run` / `--mode execute`), it previews first, logs the summary and manual review items, optionally writes pre-write reports, and can abort before writing via `--fail-on-review` when action-required items remain.
 
 **How it works**
 
 - Add your I2 `LanguageSource` assets, scenes, prefabs, or CSV/TSV exports.
-- Run the dry-run preview: a read-only, deterministic diff of every locale, string table, entry, and component rewrite — plus a manual review list for anything that needs a human decision.
-- Click **Apply Reviewed Plan**. The migrator executes the plan you just reviewed — never a fresh, unreviewed one.
+- **Editor window:** Run the read-only dry-run preview to inspect a deterministic diff of every locale, string table, entry, and component rewrite plus the manual review list, then click **Apply Reviewed Plan** to execute that exact reviewed plan (any source or option edit marks the preview stale).
+- **Headless CLI:** Run `--mode dry-run` to inspect/export the preview without writing, or `--mode execute` to preview, log review items, export optional pre-write reports, check `--fail-on-review`, and apply that plan in one invocation.
 - Export `migration-report.json` / `migration-report.md` for your records or CI.
 
 **Two ways to run**
 
 - **Editor window** — a guided four-step workflow (Source → Preview → Migrate → Report) built with UI Toolkit.
-- **Headless CLI** — run migrations in batchmode or CI with `-executeMethod`, full flag control, and exit codes for automation.
+- **Headless CLI** — run migrations in batchmode or CI with `-executeMethod`, full flag control, `--fail-on-review` gating, and exit codes (`0`/`1`/`2`) for automation.
 
 **What gets migrated**
 
@@ -54,11 +54,11 @@ I2 Localization has not been updated since September 2024, and its Google Sheets
 
 - **Package type:** Unity Package Manager package, installed via Git URL (`?path=/Packages/dev.janbures.locsuite.i2-migrator`).
 - **Footprint:** Editor-only — all code lives under an `Editor`-platform `asmdef`. Zero runtime assemblies, zero runtime overhead.
-- **Unity versions:** `6000.0+` support floor; verified in batchmode on `6000.3.11f1` and `6000.6.8f1`.
+- **Unity versions:** `6000.0+` support floor; verified in batchmode on `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1`.
 - **Dependencies:** `com.unity.localization` 1.5.14, `com.unity.ugui` 2.0.0.
 - **I2 Localization dependency:** none at compile time or runtime. I2 assets are parsed via Unity YAML and CSV/TSV; live components are inspected via `SerializedObject`/reflection.
-- **Asset Store Guideline 1.1.m compliance:** no `EditorApplication.update` or any other idle Editor polling; all work is event-driven or user/CLI initiated.
-- **Testing:** 304 NUnit EditMode tests, 0 warnings, using clean-room synthetic fixtures — no third-party I2 Localization source code is included.
+- **No idle Editor polling:** shipping Editor code has zero `EditorApplication.update` subscriptions; all work is event-driven or user/CLI initiated (verified by `AssemblyGuardTests` using a temporary self-cleaning test probe).
+- **Testing:** 304 NUnit EditMode tests with 0 failures, 0 compiler warnings, and 0 package warnings across Unity `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings still occur in fresh-project runs), using clean-room synthetic fixtures — no third-party I2 Localization source code is included.
 - **License:** MIT.
 
 ## Media asset inventory
@@ -75,7 +75,7 @@ I2 Localization has not been updated since September 2024, and its Google Sheets
 
 ### Jan must supply / approve for the Asset Store portal
 
-The store requires marketing artwork that is **not** in the repo and cannot be auto-generated. Jan must create or commission and approve:
+The store requires marketing artwork that is **not** in the repo. Jan must supply and approve (following current Unity Asset Store marketing-visual guidelines):
 
 - **Package icon** — Asset Store icon (per current portal specs).
 - **Card image / key art** — main listing card artwork.

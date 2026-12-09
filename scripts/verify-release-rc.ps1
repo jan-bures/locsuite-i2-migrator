@@ -12,8 +12,9 @@
 
     Pass -AllowDirty to skip the clean-git-status check (useful while
     iterating). Pass -RunUnityMatrix to additionally invoke
-    scripts/run-unity-tests.ps1 across Unity 6000.3.11f1 and 6000.6.8f1
-    with -FailOnAnyWarning.
+    scripts/run-unity-tests.ps1 across Unity 6000.0.85f2, 6000.3.11f1,
+    and 6000.6.8f1 (enforcing 0 failures, 0 compiler errors/warnings,
+    and 0 package warnings).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty
@@ -124,18 +125,20 @@ Add-Check -Name "required files exist (CHANGELOG x2, LICENSE x2)" `
 $changelogOk = $false
 $changelogDetail = ""
 if ($missingReq.Count -eq 0) {
-    $rootCl = [System.IO.File]::ReadAllText((Join-Path $repoRoot "CHANGELOG.md"))
-    $pkgCl = [System.IO.File]::ReadAllText((Join-Path $packageDir "CHANGELOG.md"))
-    if ($rootCl -match '1\.0\.0' -and $pkgCl -match '1\.0\.0') {
+    $rootCl = Get-NormalizedText -Path (Join-Path $repoRoot "CHANGELOG.md")
+    $pkgCl = Get-NormalizedText -Path (Join-Path $packageDir "CHANGELOG.md")
+    if ($rootCl -match '1\.0\.0' -and $pkgCl -match '1\.0\.0' -and $rootCl -eq $pkgCl) {
         $changelogOk = $true
-        $changelogDetail = "both CHANGELOG.md files mention 1.0.0"
+        $changelogDetail = "both CHANGELOG.md files mention 1.0.0 and match (normalized)"
+    } elseif ($rootCl -ne $pkgCl) {
+        $changelogDetail = "root and package CHANGELOG.md differ after normalization"
     } else {
         $changelogDetail = "one or both CHANGELOG.md files do not mention 1.0.0"
     }
 } else {
     $changelogDetail = "skipped - required files missing"
 }
-Add-Check -Name "CHANGELOG.md mentions 1.0.0 (root + package)" -Passed $changelogOk -Detail $changelogDetail
+Add-Check -Name "CHANGELOG.md mentions 1.0.0 and matches (root + package)" -Passed $changelogOk -Detail $changelogDetail
 
 $licenseOk = $false
 $licenseDetail = ""
@@ -359,12 +362,12 @@ foreach ($row in $results) {
 $unityOk = $true
 if ($RunUnityMatrix) {
     Write-Host ""
-    Write-Host "=== Unity test matrix (6000.3.11f1, 6000.6.8f1) ===" -ForegroundColor Cyan
+    Write-Host "=== Unity test matrix (6000.0.85f2, 6000.3.11f1, 6000.6.8f1) ===" -ForegroundColor Cyan
     $testScript = Join-Path $repoRoot "scripts\run-unity-tests.ps1"
     & powershell -NoProfile -ExecutionPolicy Bypass -File $testScript `
-        -UnityVersions "6000.3.11f1,6000.6.8f1" -FailOnAnyWarning
+        -UnityVersions "6000.0.85f2,6000.3.11f1,6000.6.8f1"
     $unityOk = ($LASTEXITCODE -eq 0)
-    Add-Check -Name "Unity EditMode matrix (6000.3.11f1 + 6000.6.8f1, 0 warnings)" `
+    Add-Check -Name "Unity EditMode matrix (6000.0.85f2 + 6000.3.11f1 + 6000.6.8f1, 0 compiler/package warnings)" `
         -Passed $unityOk -Detail "run-unity-tests.ps1 exit code $LASTEXITCODE"
     Write-Host ""
     Write-Host "=== Final results (incl. Unity matrix) ===" -ForegroundColor Cyan

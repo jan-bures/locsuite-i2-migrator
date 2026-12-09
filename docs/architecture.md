@@ -63,6 +63,7 @@ Packages/dev.janbures.locsuite.i2-migrator/
 
 ## 4. Verification Matrix
 
-- **Unity 6.3:** `6000.3.11f1` (batchmode NUnit EditMode tests)
-- **Unity 6.6:** `6000.6.8f1` (batchmode NUnit EditMode tests)
-- **Zero warnings:** Package compiles with zero compiler warnings on both versions.
+- **Unity 6.0 (floor):** `6000.0.85f2` (batchmode NUnit EditMode tests & headless CLI smoke via disposable project; declared floor `"unity": "6000.0"`)
+- **Unity 6.3:** `6000.3.11f1` (batchmode NUnit EditMode tests & headless CLI smoke)
+- **Unity 6.6:** `6000.6.8f1` (batchmode NUnit EditMode tests & headless CLI smoke)
+- **Zero compiler/package warnings:** Package compiles and executes tests with zero compiler warnings and zero package warnings across all three versions.
