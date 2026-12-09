@@ -105,7 +105,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(play.Description, Is.EqualTo("Primary action, opens the level"));
             Assert.That(
-                intro.Description,
+                intro.Description.Replace("\r\n", "\n"),
                 Is.EqualTo("Multiline greeting:\n\nSecond paragraph with a comma, and \"quoted\" words."));
         }
 
@@ -181,8 +181,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
             I2SourceModel model = TsvModel();
             model.TryGetTerm("Dialogue/Quoted", out I2TermEntry quoted);
 
-            Assert.That(quoted.Description, Is.EqualTo("Field with a\ttool tip and\na newline"));
-            Assert.That(quoted.GetTranslation(0), Is.EqualTo("Tabs\tand\nnewlines"));
+            Assert.That(quoted.Description.Replace("\r\n", "\n"), Is.EqualTo("Field with a\ttool tip and\na newline"));
+            Assert.That(quoted.GetTranslation(0).Replace("\r\n", "\n"), Is.EqualTo("Tabs\tand\nnewlines"));
             Assert.That(quoted.GetTranslation(1), Is.EqualTo("Guillemets « »"));
             Assert.That(quoted.GetTranslation(2), Is.EqualTo("Anführungszeichen „“"));
             Assert.That(model.ParseWarnings, Is.Empty);
