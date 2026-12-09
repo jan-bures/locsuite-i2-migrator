@@ -1,20 +1,31 @@
 .locsuite-root {
     flex-grow: 1;
-    padding: 14px;
+    flex-shrink: 1;
+    min-width: 0;
+    padding: 12px;
 }
 
 .locsuite-theme-dark {
     background-color: rgb(32, 32, 32);
+    background-color: var(--unity-colors-default-background);
     color: rgb(210, 210, 210);
+    color: var(--unity-colors-default-text);
 }
 
 .locsuite-theme-light {
     background-color: rgb(200, 200, 200);
+    background-color: var(--unity-colors-default-background);
     color: rgb(45, 45, 45);
+    color: var(--unity-colors-default-text);
+}
+
+Label {
+    white-space: normal;
 }
 
 .locsuite-header {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
+    flex-shrink: 0;
 }
 
 .locsuite-title {
@@ -26,24 +37,28 @@
 .locsuite-subtitle,
 .locsuite-help-text,
 .locsuite-status-label,
-.locsuite-empty-label {
+.locsuite-empty-label,
+.locsuite-footer-status {
     white-space: normal;
     font-size: 11px;
-    opacity: 0.82;
+    opacity: 0.84;
 }
 
 .locsuite-step-indicator {
     flex-direction: row;
-    margin-bottom: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    flex-shrink: 0;
 }
 
 .locsuite-step-pill {
-    min-width: 112px;
-    margin-right: 6px;
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 5px;
-    padding-bottom: 5px;
+    min-width: 92px;
+    margin-right: 5px;
+    margin-bottom: 4px;
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 4px;
+    padding-bottom: 4px;
     border-radius: 12px;
     border-left-width: 1px;
     border-right-width: 1px;
@@ -87,26 +102,53 @@
     color: rgb(255, 255, 255);
 }
 
+.locsuite-step-pill:focus,
+.locsuite-primary-button:focus,
+.locsuite-secondary-button:focus,
+.locsuite-browse-button:focus {
+    border-left-color: rgb(92, 154, 218);
+    border-right-color: rgb(92, 154, 218);
+    border-top-color: rgb(92, 154, 218);
+    border-bottom-color: rgb(92, 154, 218);
+}
+
 .locsuite-workflow-content {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
 }
 
 .locsuite-step-panel {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.locsuite-step-scroll {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
 }
 
 .locsuite-card {
-    margin-bottom: 10px;
-    padding: 12px;
+    margin-bottom: 9px;
+    padding: 11px;
     border-radius: 5px;
     border-left-width: 1px;
     border-right-width: 1px;
     border-top-width: 1px;
     border-bottom-width: 1px;
+    flex-shrink: 0;
+    min-width: 0;
 }
 
 .locsuite-theme-dark .locsuite-card {
     background-color: rgb(43, 43, 43);
+    background-color: var(--unity-colors-card-background);
     border-left-color: rgb(68, 68, 68);
     border-right-color: rgb(68, 68, 68);
     border-top-color: rgb(68, 68, 68);
@@ -115,24 +157,273 @@
 
 .locsuite-theme-light .locsuite-card {
     background-color: rgb(232, 232, 232);
+    background-color: var(--unity-colors-card-background);
     border-left-color: rgb(165, 165, 165);
     border-right-color: rgb(165, 165, 165);
     border-top-color: rgb(165, 165, 165);
     border-bottom-color: rgb(165, 165, 165);
 }
 
+.locsuite-card-heading-row {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
 .locsuite-card-title {
     font-size: 13px;
     -unity-font-style: bold;
     margin-bottom: 6px;
+    margin-right: 7px;
+}
+
+.locsuite-section-title {
+    font-size: 12px;
+    -unity-font-style: bold;
+    margin-top: 8px;
+    margin-bottom: 5px;
+}
+
+.locsuite-shared-control-host {
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-path-group {
+    margin-top: 7px;
+    margin-bottom: 6px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-path-header {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 3px;
+    min-width: 0;
+}
+
+.locsuite-path-label {
+    -unity-font-style: bold;
+    margin-right: 7px;
+    white-space: normal;
+}
+
+.locsuite-field-badge {
+    align-self: flex-start;
+    margin-left: 4px;
+    margin-bottom: 2px;
+    padding-left: 7px;
+    padding-right: 7px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    border-radius: 9px;
+    font-size: 9px;
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
+.locsuite-theme-dark .locsuite-field-badge-required {
+    background-color: rgb(68, 94, 128);
+    color: rgb(225, 238, 255);
+}
+
+.locsuite-theme-light .locsuite-field-badge-required {
+    background-color: rgb(190, 212, 238);
+    color: rgb(35, 68, 105);
+}
+
+.locsuite-theme-dark .locsuite-field-badge-optional {
+    background-color: rgb(73, 73, 73);
+    color: rgb(225, 225, 225);
+}
+
+.locsuite-theme-light .locsuite-field-badge-optional {
+    background-color: rgb(205, 205, 205);
+    color: rgb(55, 55, 55);
+}
+
+.locsuite-theme-dark .locsuite-field-badge-scope {
+    background-color: rgb(62, 82, 70);
+    color: rgb(220, 240, 226);
+}
+
+.locsuite-theme-light .locsuite-field-badge-scope {
+    background-color: rgb(197, 222, 205);
+    color: rgb(43, 83, 52);
+}
+
+.locsuite-path-row {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-path-input {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    margin-right: 5px;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.locsuite-path-input .unity-base-field__label,
+.locsuite-object-field .unity-base-field__label {
+    display: none;
+    width: 0;
+    min-width: 0;
+    margin-left: 0;
+    margin-right: 0;
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.locsuite-path-input .unity-base-field__input,
+.locsuite-object-field .unity-base-field__input {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-browse-button {
+    flex-shrink: 0;
+    min-width: 72px;
+    min-height: 22px;
+    margin: 0;
+}
+
+.locsuite-inline-error {
+    white-space: normal;
+    font-size: 10px;
+    margin-top: 3px;
+    margin-bottom: 2px;
+    color: rgb(235, 105, 95);
+}
+
+.locsuite-object-picker-container {
+    margin-top: 7px;
+    margin-bottom: 5px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-object-field {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.locsuite-indent-note {
+    margin-left: 0;
+    margin-top: 1px;
+}
+
+.locsuite-option-row {
+    flex-direction: row;
+    align-items: flex-start;
+    flex-shrink: 1;
+    min-width: 0;
+    margin-top: 4px;
+    margin-bottom: 4px;
+    padding: 6px;
+    border-radius: 4px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-left-color: rgba(0, 0, 0, 0);
+    border-right-color: rgba(0, 0, 0, 0);
+    border-top-color: rgba(0, 0, 0, 0);
+    border-bottom-color: rgba(0, 0, 0, 0);
+}
+
+.locsuite-theme-dark .locsuite-option-row:hover {
+    background-color: rgb(50, 50, 50);
+}
+
+.locsuite-theme-light .locsuite-option-row:hover {
+    background-color: rgb(242, 242, 242);
+}
+
+.locsuite-option-row:focus {
+    border-left-color: rgb(92, 154, 218);
+    border-right-color: rgb(92, 154, 218);
+    border-top-color: rgb(92, 154, 218);
+    border-bottom-color: rgb(92, 154, 218);
+}
+
+.locsuite-option-checkbox-column {
+    width: 22px;
+    min-width: 22px;
+    max-width: 22px;
+    flex-shrink: 0;
+    align-items: center;
+    margin-top: 0;
+}
+
+.locsuite-option-toggle {
+    width: 18px;
+    min-width: 18px;
+    margin-left: 0;
+    margin-right: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding: 0;
+}
+
+.locsuite-option-toggle .unity-toggle__text {
+    display: none;
+}
+
+.locsuite-option-content {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    padding-left: 6px;
+}
+
+.locsuite-option-title {
+    white-space: normal;
+    -unity-font-style: bold;
+    margin: 0;
+}
+
+.locsuite-option-help {
+    white-space: normal;
+    font-size: 10px;
+    opacity: 0.8;
+    margin-left: 0;
+    margin-top: 2px;
+}
+
+.locsuite-advanced-foldout {
+    margin-bottom: 9px;
+    min-width: 0;
+}
+
+.locsuite-nested-section {
+    margin-top: 8px;
+    padding-top: 5px;
+    border-top-width: 1px;
+    border-top-color: rgba(128, 128, 128, 0.35);
+    min-width: 0;
 }
 
 .locsuite-button-row,
 .locsuite-inline-add-row {
     flex-direction: row;
     align-items: center;
-    margin-top: 6px;
-    margin-bottom: 6px;
+    flex-wrap: wrap;
+    margin-top: 5px;
+    margin-bottom: 5px;
+    min-width: 0;
 }
 
 .locsuite-button-row Button,
@@ -141,38 +432,140 @@
 }
 
 .locsuite-primary-button {
-    min-width: 150px;
-    min-height: 25px;
+    min-width: 145px;
+    max-width: 230px;
+    min-height: 24px;
     -unity-font-style: bold;
+    flex-shrink: 0;
 }
 
 .locsuite-theme-dark .locsuite-primary-button {
     background-color: rgb(52, 105, 158);
+    background-color: var(--unity-colors-button-background);
     color: rgb(255, 255, 255);
 }
 
 .locsuite-theme-light .locsuite-primary-button {
     background-color: rgb(62, 122, 184);
+    background-color: var(--unity-colors-button-background);
     color: rgb(255, 255, 255);
 }
 
+.locsuite-primary-button:disabled {
+    opacity: 0.48;
+}
+
 .locsuite-secondary-button {
-    min-width: 66px;
-    min-height: 23px;
+    min-width: 64px;
+    min-height: 22px;
+    flex-shrink: 0;
 }
 
-.locsuite-grow-field {
+.locsuite-step-footer {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    min-width: 0;
+    padding-top: 7px;
+    padding-bottom: 1px;
+    border-top-width: 1px;
+}
+
+.locsuite-theme-dark .locsuite-step-footer {
+    border-top-color: rgb(66, 66, 66);
+}
+
+.locsuite-theme-light .locsuite-step-footer {
+    border-top-color: rgb(160, 160, 160);
+}
+
+.locsuite-step-footer-left,
+.locsuite-step-footer-right {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+.locsuite-step-footer-left Button,
+.locsuite-step-footer-right Button {
+    margin-right: 5px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+.locsuite-step-footer-right {
+    justify-content: flex-end;
+}
+
+.locsuite-footer-status {
     flex-grow: 1;
-    margin-right: 6px;
+    flex-shrink: 1;
+    min-width: 120px;
+    margin-left: 5px;
+    margin-right: 7px;
+    -unity-text-align: middle-right;
 }
 
-.locsuite-code-field {
-    width: 145px;
-    margin-right: 6px;
+.locsuite-state-banner {
+    margin-top: 7px;
+    margin-bottom: 7px;
+    padding: 8px;
+    border-radius: 4px;
+    border-left-width: 3px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-state-title {
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
+.locsuite-state-details {
+    white-space: normal;
+    font-size: 10px;
+    opacity: 0.86;
+    margin-bottom: 4px;
+}
+
+.locsuite-theme-dark .locsuite-state-empty,
+.locsuite-theme-dark .locsuite-state-ready {
+    background-color: rgb(39, 55, 50);
+    border-left-color: rgb(84, 167, 111);
+}
+
+.locsuite-theme-light .locsuite-state-empty,
+.locsuite-theme-light .locsuite-state-ready {
+    background-color: rgb(221, 239, 226);
+    border-left-color: rgb(60, 134, 82);
+}
+
+.locsuite-theme-dark .locsuite-state-warning,
+.locsuite-theme-dark .locsuite-state-no-change {
+    background-color: rgb(62, 52, 35);
+    border-left-color: rgb(224, 166, 55);
+}
+
+.locsuite-theme-light .locsuite-state-warning,
+.locsuite-theme-light .locsuite-state-no-change {
+    background-color: rgb(244, 229, 196);
+    border-left-color: rgb(168, 115, 20);
+}
+
+.locsuite-theme-dark .locsuite-state-error {
+    background-color: rgb(65, 42, 40);
+    border-left-color: rgb(220, 82, 68);
+}
+
+.locsuite-theme-light .locsuite-state-error {
+    background-color: rgb(246, 218, 214);
+    border-left-color: rgb(174, 56, 45);
 }
 
 .locsuite-list-scroll {
-    min-height: 52px;
+    min-height: 54px;
     max-height: 150px;
     margin-top: 6px;
     border-left-width: 1px;
@@ -180,6 +573,8 @@
     border-top-width: 1px;
     border-bottom-width: 1px;
     border-radius: 3px;
+    flex-shrink: 1;
+    min-width: 0;
 }
 
 .locsuite-preview-scroll {
@@ -190,6 +585,8 @@
     border-top-width: 1px;
     border-bottom-width: 1px;
     border-radius: 3px;
+    flex-shrink: 1;
+    min-width: 0;
 }
 
 .locsuite-theme-dark .locsuite-list-scroll,
@@ -213,6 +610,8 @@
 .locsuite-list-container,
 .locsuite-review-list {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
     padding: 4px;
 }
 
@@ -222,10 +621,14 @@
     align-items: center;
     min-height: 24px;
     margin-bottom: 2px;
+    flex-shrink: 1;
+    min-width: 0;
 }
 
 .locsuite-source-path-label {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
     white-space: normal;
 }
 
@@ -233,6 +636,19 @@
     width: 28px;
     min-width: 28px;
     margin-left: 5px;
+    flex-shrink: 0;
+}
+
+.locsuite-code-field {
+    width: 132px;
+    flex-shrink: 1;
+    min-width: 78px;
+    margin-right: 6px;
+}
+
+.locsuite-locale-add-row TextField {
+    margin-top: 2px;
+    margin-bottom: 2px;
 }
 
 .locsuite-summary-text,
@@ -242,6 +658,8 @@
     white-space: normal;
     margin-top: 6px;
     margin-bottom: 4px;
+    flex-shrink: 1;
+    min-width: 0;
 }
 
 .locsuite-mono-text {
@@ -251,6 +669,7 @@
 
 .locsuite-error-text {
     color: rgb(235, 105, 95);
+    margin: 0;
 }
 
 .locsuite-theme-dark .locsuite-warning-text {
@@ -259,6 +678,10 @@
 
 .locsuite-theme-light .locsuite-warning-text {
     color: rgb(128, 78, 0);
+}
+
+.locsuite-report-paths {
+    overflow: hidden;
 }
 
 .locsuite-badge {
@@ -307,11 +730,52 @@
     color: rgb(112, 42, 31);
 }
 
+.locsuite-kpi-banner {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 6px;
+    margin-bottom: 4px;
+    padding: 6px;
+    border-radius: 4px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-theme-dark .locsuite-kpi-banner {
+    background-color: rgb(37, 48, 58);
+}
+
+.locsuite-theme-light .locsuite-kpi-banner {
+    background-color: rgb(214, 226, 238);
+}
+
+.locsuite-kpi-item {
+    flex-direction: column;
+    min-width: 76px;
+    flex-grow: 1;
+    flex-shrink: 1;
+    margin: 3px;
+    padding: 4px;
+}
+
+.locsuite-kpi-label {
+    font-size: 9px;
+    opacity: 0.72;
+}
+
+.locsuite-kpi-value {
+    font-size: 13px;
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
 .locsuite-review-row {
     margin: 4px;
     padding: 8px;
     border-radius: 4px;
     border-left-width: 3px;
+    flex-shrink: 1;
+    min-width: 0;
 }
 
 .locsuite-theme-dark .locsuite-review-row {
@@ -367,13 +831,18 @@
     color: rgb(40, 40, 40);
 }
 
-.unity-base-field__label {
-    min-width: 205px;
-}
-
 TextField,
 DropdownField,
+ObjectField,
 Toggle {
     margin-top: 3px;
     margin-bottom: 3px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-step-scroll .unity-scroller--horizontal,
+.locsuite-list-scroll .unity-scroller--horizontal,
+.locsuite-preview-scroll .unity-scroller--horizontal {
+    display: none;
 }
