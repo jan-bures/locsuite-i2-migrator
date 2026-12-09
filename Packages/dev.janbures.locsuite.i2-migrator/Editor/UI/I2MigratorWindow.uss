@@ -171,6 +171,11 @@ Label {
     min-width: 0;
 }
 
+.locsuite-header-action-button {
+    margin-left: auto;
+    margin-bottom: 4px;
+}
+
 .locsuite-card-title {
     font-size: 13px;
     -unity-font-style: bold;
@@ -208,7 +213,8 @@ Label {
 .locsuite-path-label {
     -unity-font-style: bold;
     margin-right: 7px;
-    white-space: normal;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .locsuite-field-badge {
@@ -222,7 +228,8 @@ Label {
     border-radius: 9px;
     font-size: 9px;
     -unity-font-style: bold;
-    white-space: normal;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .locsuite-theme-dark .locsuite-field-badge-required {

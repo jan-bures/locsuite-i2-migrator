@@ -19,13 +19,11 @@
                         <VisualElement class="locsuite-card-heading-row">
                             <Label text="I2 sources" class="locsuite-card-title" />
                             <Label text="Required" class="locsuite-field-badge locsuite-field-badge-required" />
+                            <Button name="clear-sources-button" text="Clear" class="locsuite-secondary-button locsuite-header-action-button" />
                         </VisualElement>
                         <Label text="Add I2 language assets, prefabs, scenes, or CSV/TSV exports in the order they should be merged." class="locsuite-help-text" />
                         <VisualElement name="source-path-picker-host" class="locsuite-shared-control-host" />
-                        <VisualElement class="locsuite-inline-add-row">
-                            <Button name="add-source-path-button" text="Add" class="locsuite-secondary-button" />
-                            <Button name="clear-sources-button" text="Clear" class="locsuite-secondary-button" />
-                        </VisualElement>
+                        <Button name="add-source-path-button" text="Add" class="locsuite-secondary-button" />
                         <VisualElement name="source-object-picker-container" class="locsuite-object-picker-container" />
                         <ScrollView name="source-list-scroll" class="locsuite-list-scroll">
                             <VisualElement name="source-list-container" class="locsuite-list-container" />
