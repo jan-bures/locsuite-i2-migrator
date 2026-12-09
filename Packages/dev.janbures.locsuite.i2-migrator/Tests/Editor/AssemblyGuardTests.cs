@@ -169,9 +169,9 @@ namespace LocSuite.I2Migrator.Editor.Tests
             }
             foreach (string compiledReference in editorCompilation.compiledAssemblyReferences)
             {
-                if (compiledReference != null)
+                if (!string.IsNullOrEmpty(compiledReference))
                 {
-                    referenceNames.Add(compiledReference);
+                    referenceNames.Add(Path.GetFileNameWithoutExtension(compiledReference));
                 }
             }
 
