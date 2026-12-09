@@ -24,7 +24,7 @@ Last updated: 09.12.2026
   `Editor/Scanning/CSharpUsageScanner.cs`, `Editor/Scanning/YamlScenePrefabScanner.cs`.
 - Tests: `CSharpUsageScannerTests`, `I2CsvParserTests`, `I2ParameterConverterTests`,
   `I2YamlSourceParserTests`, `MigrationPlannerTests`, `ReportExporterTests`,
-  `YamlScenePrefabScannerTests` — **285 tests** locally.
+  `YamlScenePrefabScannerTests` — **294 tests** locally.
 
 **Excluded (Unity EditMode only, via `run-unity-tests.ps1` / the GameCI lane):**
 
@@ -231,8 +231,8 @@ its own entrypoint and is unaffected.
 ### Locally verified (this machine, 09.12.2026)
 
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-pure-csharp-tests.ps1`
-  → `dotnet test exit: 0 | TRX executed: 285 | TRX total: 285 | TRX failed+error: 0` — **285 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1).
-- `pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1` → same result, **285/285** (pwsh 7.7.0).
+  → `dotnet test exit: 0 | TRX executed: 294 | TRX total: 294 | TRX failed+error: 0` — **294 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1).
+- `pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1` → same result, **294/294** (pwsh 7.7.0).
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty` → `RESULT: PASSED` (all 9 static checks; git-status check skipped via `-AllowDirty`).
 - Docker Hub tag check via API: `ubuntu-6000.0.85f2-base-4.0.0`,
   `ubuntu-6000.3.11f1-base-4.0.0`, `ubuntu-6000.6.8f1-base-4.0.0` all exist.

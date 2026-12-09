@@ -58,7 +58,7 @@ I2 Localization has not been updated since September 2024, and its Google Sheets
 - **Dependencies:** `com.unity.localization` 1.5.14, `com.unity.ugui` 2.0.0.
 - **I2 Localization dependency:** none at compile time or runtime. I2 assets are parsed via Unity YAML and CSV/TSV; live components are inspected via `SerializedObject`/reflection.
 - **No idle Editor polling:** shipping Editor code has zero `EditorApplication.update` subscriptions; all work is event-driven or user/CLI initiated (verified by `AssemblyGuardTests` using a temporary self-cleaning test probe).
-- **Testing:** 304 NUnit EditMode tests with 0 failures, 0 compiler warnings, and 0 package warnings across Unity `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings still occur in fresh-project runs), using clean-room synthetic fixtures — no third-party I2 Localization source code is included.
+- **Testing:** 385 NUnit EditMode tests with 0 failures, 0 compiler warnings, and 0 package warnings across Unity `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings still occur in fresh-project runs), using clean-room synthetic fixtures — no third-party I2 Localization source code is included.
 - **License:** MIT.
 
 ## Media asset inventory
@@ -67,10 +67,10 @@ I2 Localization has not been updated since September 2024, and its Google Sheets
 
 | Asset | Path | Notes |
 |---|---|---|
-| Editor window — Source step | `docs/media/editor-window-source.png` | Live capture, Unity 6 |
-| Editor window — Preview step | `docs/media/editor-window-preview.png` | Live capture, Unity 6 |
-| Editor window — Migrate step | `docs/media/editor-window-migrate.png` | Live capture, Unity 6 |
-| Editor window — Report step | `docs/media/editor-window-report.png` | Live capture, Unity 6 |
+| Editor window — Source step | `docs/media/editor-window-source.png` | Live capture, Unity 6000.0.85f2 |
+| Editor window — Preview step | `docs/media/editor-window-preview.png` | Live capture, Unity 6000.0.85f2 |
+| Editor window — Migrate step | `docs/media/editor-window-migrate.png` | Live capture, Unity 6000.0.85f2 |
+| Editor window — Report step | `docs/media/editor-window-report.png` | Live capture, Unity 6000.0.85f2 |
 | Workflow demo | `docs/media/workflow-demo.gif` | Animated walkthrough of the four-step workflow |
 
 ### Jan must supply / approve for the Asset Store portal
