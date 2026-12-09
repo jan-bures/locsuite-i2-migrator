@@ -270,6 +270,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             catch (Exception ex)
             {
                 result.Succeeded = false;
+                result.JsonReportPath = string.Empty;
+                result.MarkdownReportPath = string.Empty;
                 result.Errors.Add(ex.GetType().Name + ": " + ex.Message);
             }
 

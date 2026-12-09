@@ -410,26 +410,29 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 throw new IOException("Cannot write Markdown report because a directory exists at '" + markdownPath + "'.");
             }
 
-            // Record the paths before serializing so the written JSON and Markdown already name
-            // the files that contain them. Roll back files and paths if either write fails.
-            if (result != null)
-            {
-                result.JsonReportPath = jsonPath;
-                result.MarkdownReportPath = markdownPath;
-            }
-
-            string jsonContent = ExportJson(plan, result, generatedUtc);
-            string markdownContent = ExportMarkdown(plan, result, generatedUtc);
-
             string token = Guid.NewGuid().ToString("N");
             string tempJsonPath = Path.Combine(directory, "." + JsonReportFileName + "." + token + ".tmp");
             string tempMarkdownPath = Path.Combine(directory, "." + MarkdownReportFileName + "." + token + ".tmp");
-            bool hadExistingJson = File.Exists(jsonPath);
-            byte[] backupJsonBytes = hadExistingJson ? File.ReadAllBytes(jsonPath) : null;
+            bool hadExistingJson = false;
+            byte[] backupJsonBytes = null;
             bool replacedJson = false;
 
             try
             {
+                // Record the paths before serializing so the written JSON and Markdown already name
+                // the files that contain them. Roll back files and paths if anything throws.
+                if (result != null)
+                {
+                    result.JsonReportPath = jsonPath;
+                    result.MarkdownReportPath = markdownPath;
+                }
+
+                string jsonContent = ExportJson(plan, result, generatedUtc);
+                string markdownContent = ExportMarkdown(plan, result, generatedUtc);
+
+                hadExistingJson = File.Exists(jsonPath);
+                backupJsonBytes = hadExistingJson ? File.ReadAllBytes(jsonPath) : null;
+
                 File.WriteAllText(tempJsonPath, jsonContent, Utf8NoBom);
                 File.WriteAllText(tempMarkdownPath, markdownContent, Utf8NoBom);
 

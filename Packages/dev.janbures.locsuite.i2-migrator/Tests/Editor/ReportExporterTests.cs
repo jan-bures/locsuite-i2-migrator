@@ -322,6 +322,86 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void WriteReports_WhenMarkdownIsLockedAfterJsonPublish_RollsBackJsonAndClearsPaths()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            string directory = NewTempDirectory();
+            string jsonPath = Path.Combine(directory, ReportExporter.JsonReportFileName);
+            string markdownPath = Path.Combine(directory, ReportExporter.MarkdownReportFileName);
+
+            try
+            {
+                MigrationResult freshResult = BuildSampleResult(plan);
+                using (new FileStream(markdownPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Assert.Catch<Exception>(delegate
+                    {
+                        ReportExporter.WriteReports(directory, plan, freshResult);
+                    });
+                }
+
+                Assert.That(File.Exists(jsonPath), Is.False,
+                    "Newly published JSON report must be rolled back when Markdown move/delete fails.");
+                Assert.That(Directory.GetFiles(directory, "*.tmp"), Is.Empty);
+                Assert.That(freshResult.JsonReportPath, Is.Empty);
+                Assert.That(freshResult.MarkdownReportPath, Is.Empty);
+
+                byte[] previousJsonBytes = System.Text.Encoding.UTF8.GetBytes("{\"previous\":true}");
+                File.WriteAllBytes(jsonPath, previousJsonBytes);
+                MigrationResult overwriteResult = BuildSampleResult(plan);
+
+                using (new FileStream(markdownPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Assert.Catch<Exception>(delegate
+                    {
+                        ReportExporter.WriteReports(directory, plan, overwriteResult);
+                    });
+                }
+
+                Assert.That(File.ReadAllBytes(jsonPath), Is.EqualTo(previousJsonBytes),
+                    "Prior JSON report bytes must be restored if Markdown publication fails after JSON replacement.");
+                Assert.That(Directory.GetFiles(directory, "*.tmp"), Is.Empty);
+                Assert.That(overwriteResult.JsonReportPath, Is.Empty);
+                Assert.That(overwriteResult.MarkdownReportPath, Is.Empty);
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        [Test]
+        public void WriteReports_WhenExistingJsonIsExclusivelyLocked_ThrowsAndClearsPaths()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            MigrationResult result = BuildSampleResult(plan);
+            string directory = NewTempDirectory();
+            string jsonPath = Path.Combine(directory, ReportExporter.JsonReportFileName);
+
+            try
+            {
+                byte[] existingBytes = System.Text.Encoding.UTF8.GetBytes("{\"locked\":true}");
+                File.WriteAllBytes(jsonPath, existingBytes);
+
+                using (new FileStream(jsonPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Assert.Catch<Exception>(delegate
+                    {
+                        ReportExporter.WriteReports(directory, plan, result);
+                    });
+                }
+
+                Assert.That(File.ReadAllBytes(jsonPath), Is.EqualTo(existingBytes));
+                Assert.That(result.JsonReportPath, Is.Empty);
+                Assert.That(result.MarkdownReportPath, Is.Empty);
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        [Test]
         public void ExportMarkdown_IncludesSuggestedActionAndSuggestionColumns()
         {
             MigrationPlan plan = BuildSamplePlan();
