@@ -142,11 +142,11 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 }
             }
 
-            HashSet<int> inspected = new HashSet<int>();
+            HashSet<Locale> inspected = new HashSet<Locale>();
             for (int i = 0; i < candidates.Count; i++)
             {
                 Locale candidate = candidates[i];
-                if (candidate == null || candidate is PseudoLocale || !inspected.Add(candidate.GetInstanceID()))
+                if (candidate == null || candidate is PseudoLocale || !inspected.Add(candidate))
                 {
                     continue;
                 }
