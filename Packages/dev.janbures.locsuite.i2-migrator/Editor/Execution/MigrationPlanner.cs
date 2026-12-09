@@ -842,7 +842,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 }
 
                 plan.Components.Add(component);
-                if (component.Action == ComponentActionKind.Migrate)
+                if (component.Action == ComponentActionKind.Migrate ||
+                    component.Action == ComponentActionKind.AlreadyMigrated)
                 {
                     migratable.Add(new ComponentCandidate(BuildComponentKey(component), component));
                 }

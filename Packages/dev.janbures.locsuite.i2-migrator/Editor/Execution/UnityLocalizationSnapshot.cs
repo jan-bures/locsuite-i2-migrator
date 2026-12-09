@@ -20,7 +20,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
     {
         private Dictionary<string, Locale> _localesByCode;
         private Dictionary<string, StringTableCollection> _stringCollectionsByName;
+        private Dictionary<SharedTableData, Dictionary<string, StringTable>> _stringTablesBySharedData;
         private Dictionary<string, AssetTableCollection> _assetCollectionsByName;
+        private Dictionary<SharedTableData, List<AssetTable>> _assetTablesBySharedData;
 
         public bool HasLocale(string localeCode)
         {
@@ -95,10 +97,36 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
             EnsureAssetCollections();
             AssetTableCollection collection;
-            return _assetCollectionsByName.TryGetValue(tableName, out collection) &&
-                   collection != null &&
-                   collection.SharedData != null &&
-                   collection.SharedData.Contains(entryKey);
+            if (!_assetCollectionsByName.TryGetValue(tableName, out collection) ||
+                collection == null ||
+                collection.SharedData == null)
+            {
+                return false;
+            }
+
+            EnsureAssetTables();
+            List<AssetTable> tables;
+            if (!_assetTablesBySharedData.TryGetValue(collection.SharedData, out tables))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < tables.Count; i++)
+            {
+                AssetTable table = tables[i];
+                if (table == null)
+                {
+                    continue;
+                }
+
+                AssetTableEntry entry = table.GetEntry(entryKey);
+                if (entry != null && !entry.IsEmpty && !string.IsNullOrEmpty(entry.Guid))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public bool TryGetStringEntryComment(
@@ -136,22 +164,25 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
             EnsureStringCollections();
             StringTableCollection collection;
-            if (!_stringCollectionsByName.TryGetValue(tableName, out collection) || collection == null)
+            if (!_stringCollectionsByName.TryGetValue(tableName, out collection) ||
+                collection == null ||
+                collection.SharedData == null)
             {
                 return false;
             }
 
-            for (int i = 0; i < collection.Tables.Count; i++)
+            // Never touch collection.Tables here: Unity's LocalizationTableCollection.Tables getter
+            // removes broken references and calls EditorUtility.SetDirty(collection) as a side effect.
+            EnsureStringTables();
+            Dictionary<string, StringTable> byLocale;
+            if (_stringTablesBySharedData.TryGetValue(collection.SharedData, out byLocale) &&
+                byLocale.TryGetValue(localeCode, out table) &&
+                table != null)
             {
-                StringTable candidate = collection.Tables[i].asset as StringTable;
-                if (candidate != null &&
-                    string.Equals(candidate.LocaleIdentifier.Code, localeCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    table = candidate;
-                    return true;
-                }
+                return true;
             }
 
+            table = null;
             return false;
         }
 
@@ -230,6 +261,73 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 {
                     _assetCollectionsByName.Add(tableName, collection);
                 }
+            }
+        }
+
+        private void EnsureStringTables()
+        {
+            if (_stringTablesBySharedData != null)
+            {
+                return;
+            }
+
+            _stringTablesBySharedData = new Dictionary<SharedTableData, Dictionary<string, StringTable>>();
+            string[] guids = AssetDatabase.FindAssets("t:StringTable");
+            List<string> paths = AssetGuidsToSortedPaths(guids);
+            for (int i = 0; i < paths.Count; i++)
+            {
+                StringTable candidate = AssetDatabase.LoadAssetAtPath<StringTable>(paths[i]);
+                if (candidate == null || candidate.SharedData == null)
+                {
+                    continue;
+                }
+
+                string code = candidate.LocaleIdentifier.Code;
+                if (string.IsNullOrEmpty(code))
+                {
+                    continue;
+                }
+
+                Dictionary<string, StringTable> byLocale;
+                if (!_stringTablesBySharedData.TryGetValue(candidate.SharedData, out byLocale))
+                {
+                    byLocale = new Dictionary<string, StringTable>(StringComparer.OrdinalIgnoreCase);
+                    _stringTablesBySharedData.Add(candidate.SharedData, byLocale);
+                }
+
+                if (!byLocale.ContainsKey(code))
+                {
+                    byLocale.Add(code, candidate);
+                }
+            }
+        }
+
+        private void EnsureAssetTables()
+        {
+            if (_assetTablesBySharedData != null)
+            {
+                return;
+            }
+
+            _assetTablesBySharedData = new Dictionary<SharedTableData, List<AssetTable>>();
+            string[] guids = AssetDatabase.FindAssets("t:AssetTable");
+            List<string> paths = AssetGuidsToSortedPaths(guids);
+            for (int i = 0; i < paths.Count; i++)
+            {
+                AssetTable candidate = AssetDatabase.LoadAssetAtPath<AssetTable>(paths[i]);
+                if (candidate == null || candidate.SharedData == null)
+                {
+                    continue;
+                }
+
+                List<AssetTable> tables;
+                if (!_assetTablesBySharedData.TryGetValue(candidate.SharedData, out tables))
+                {
+                    tables = new List<AssetTable>();
+                    _assetTablesBySharedData.Add(candidate.SharedData, tables);
+                }
+
+                tables.Add(candidate);
             }
         }
 

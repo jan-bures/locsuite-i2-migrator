@@ -296,6 +296,32 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void WriteReports_WhenMarkdownWriteFails_LeavesNoOrphanJsonAndResetsPaths()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+            MigrationResult result = BuildSampleResult(plan);
+            string directory = NewTempDirectory();
+            string markdownCollisionDir = Path.Combine(directory, ReportExporter.MarkdownReportFileName);
+            Directory.CreateDirectory(markdownCollisionDir);
+
+            try
+            {
+                Assert.Catch<Exception>(delegate
+                {
+                    ReportExporter.WriteReports(directory, plan, result);
+                });
+
+                Assert.That(File.Exists(Path.Combine(directory, ReportExporter.JsonReportFileName)), Is.False);
+                Assert.That(result.JsonReportPath, Is.Empty);
+                Assert.That(result.MarkdownReportPath, Is.Empty);
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        [Test]
         public void ExportMarkdown_IncludesSuggestedActionAndSuggestionColumns()
         {
             MigrationPlan plan = BuildSamplePlan();

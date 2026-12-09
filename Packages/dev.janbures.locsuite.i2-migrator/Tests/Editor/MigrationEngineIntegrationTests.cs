@@ -779,6 +779,150 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(comments[0].CommentText, Is.EqualTo("Updated score description"));
         }
 
+        [Test]
+        public void UnityLocalizationSnapshot_BrokenTableReferenceInCollection_DoesNotDirtyCollection()
+        {
+            MigrationOptions options = CreateOptions();
+            List<string> created = new List<string>();
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, null, null);
+            List<Locale> locales = LocaleProvisioner.ProvisionLocales(dry.Plan, options, created);
+            string tablesDir = _tempRoot + "/Generated/Tables";
+            Directory.CreateDirectory(FullPath(tablesDir));
+            AssetDatabase.Refresh();
+
+            StringTableCollection collection = LocalizationEditorSettings.CreateStringTableCollection("UI", tablesDir, locales);
+            AssetDatabase.SaveAssets();
+
+            string englishTablePath = tablesDir + "/UI_en.asset";
+            if (AssetDatabase.DeleteAsset(englishTablePath))
+            {
+                AssetDatabase.Refresh();
+            }
+
+            EditorUtility.ClearDirty(collection);
+            Assert.That(EditorUtility.IsDirty(collection), Is.False);
+
+            UnityLocalizationSnapshot snapshot = new UnityLocalizationSnapshot();
+            Assert.That(snapshot.HasStringTableCollection("UI"), Is.True);
+            string val;
+            bool smart;
+            Assert.That(snapshot.TryGetStringEntry("UI", "en", "Menu/Title", out val, out smart), Is.False);
+            Assert.That(EditorUtility.IsDirty(collection), Is.False,
+                "Snapshot must not call collection.Tables (which runs RemoveBrokenTables + SetDirty) during dry run.");
+        }
+
+        [Test]
+        public void UnityLocalizationSnapshot_AssetTableRequiresLocalizedEntryGuidNotJustSharedKey()
+        {
+            MigrationOptions options = CreateOptions();
+            List<string> created = new List<string>();
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, null, null);
+            List<Locale> locales = LocaleProvisioner.ProvisionLocales(dry.Plan, options, created);
+            string assetDir = _tempRoot + "/Generated/AssetTables";
+            Directory.CreateDirectory(FullPath(assetDir));
+            AssetDatabase.Refresh();
+
+            AssetTableCollection collection = LocalizationEditorSettings.CreateAssetTableCollection("Sprites", assetDir, locales);
+            collection.SharedData.AddKey("Icon");
+            EditorUtility.SetDirty(collection.SharedData);
+            AssetDatabase.SaveAssets();
+
+            UnityLocalizationSnapshot snapshot = new UnityLocalizationSnapshot();
+            Assert.That(snapshot.HasAssetTableEntry("Sprites", "Icon"), Is.False,
+                "A SharedData key with no populated locale AssetTable entry must not resolve Sprite components.");
+
+            Texture2D texture = new Texture2D(1, 1);
+            texture.SetPixel(0, 0, Color.white);
+            texture.Apply();
+            AssetDatabase.CreateAsset(texture, assetDir + "/SpriteTex.asset");
+            collection.AddAssetToTable(new LocaleIdentifier("en"), "Icon", texture);
+            AssetDatabase.SaveAssets();
+
+            UnityLocalizationSnapshot refreshed = new UnityLocalizationSnapshot();
+            Assert.That(refreshed.HasAssetTableEntry("Sprites", "Icon"), Is.True);
+        }
+
+        [Test]
+        public void Execute_PrefabPreservesMissingScriptWithValidFileGuidAndInvalidScriptFileId()
+        {
+            string prefabPath = _tempRoot + "/ValidGuidInvalidFileId.prefab";
+            GameObject root = new GameObject("Root");
+            GameObject target = CreateChild<Text>(root.transform, "Label").gameObject;
+            PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+            UnityEngine.Object.DestroyImmediate(root);
+
+            string stubAssetPath = _tempRoot + "/StubHolder.asset";
+            SyntheticLocalizeStubAsset stubHolder = ScriptableObject.CreateInstance<SyntheticLocalizeStubAsset>();
+            AssetDatabase.CreateAsset(stubHolder, stubAssetPath);
+            AssetDatabase.SaveAssets();
+            string validGuid = AssetDatabase.AssetPathToGUID(stubAssetPath);
+            Assert.That(string.IsNullOrEmpty(validGuid), Is.False);
+
+            InjectI2Components(prefabPath, new[]
+            {
+                new InjectionSpec("Label", 9701, "UI/Menu/Title", string.Empty, false)
+            });
+
+            string fullPath = FullPath(prefabPath);
+            string yaml = File.ReadAllText(fullPath);
+            string targetGoId = FindGameObjectFileId(yaml, "Label");
+            Assert.NotNull(targetGoId);
+            yaml = Regex.Replace(
+                yaml,
+                "(?ms)(^--- !u!1 &" + Regex.Escape(targetGoId) + "\\r?\\n.*?^  m_Component:\\r?\\n)",
+                "$1  - component: {fileID: 9702}\n");
+            yaml +=
+                "--- !u!114 &9702\n" +
+                "MonoBehaviour:\n" +
+                "  m_GameObject: {fileID: " + targetGoId + "}\n" +
+                "  m_Enabled: 1\n" +
+                "  m_Script: {fileID: 9999999, guid: " + validGuid + ", type: 3}\n" +
+                "  unrelatedValue: 42\n";
+            File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(prefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationOptions options = CreateOptions();
+            options.ScanCSharpScripts = false;
+            options.RemoveI2ComponentsAfterMigration = true;
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { prefabPath }, null);
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+
+            string afterYaml = File.ReadAllText(fullPath);
+            Assert.That(afterYaml.Contains("--- !u!114 &9701"), Is.False, "Migrated I2 component must be removed.");
+            Assert.That(afterYaml.Contains("--- !u!114 &9702"), Is.True,
+                "Missing script with valid file GUID and invalid script fileID must still be preserved.");
+        }
+
+        [Test]
+        public void Execute_MissingNonZeroLiveComponentFileId_DoesNotTouchSiblingWithSameTerm()
+        {
+            GameObject host = new GameObject("LiveHost");
+            try
+            {
+                host.AddComponent<Text>();
+                SyntheticLocalizeBehaviour sibling = host.AddComponent<SyntheticLocalizeBehaviour>();
+                sibling.mTerm = "UI/Menu/Title";
+
+                PlannedComponentAction staleAction = new PlannedComponentAction
+                {
+                    AssetPath = _tempRoot + "/NonExistent.prefab",
+                    HierarchyPath = "LiveHost",
+                    ComponentFileId = 9899,
+                    PrimaryTerm = "UI/Menu/Title",
+                    ScanSource = ComponentScanSource.SerializedObject
+                };
+
+                Component resolved = ComponentMigrator.ResolveI2Component(host, staleAction, string.Empty);
+                Assert.That(resolved, Is.Null,
+                    "A non-zero ComponentFileId that no longer resolves must never fall back to another live I2 sibling sharing the same mTerm.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         private MigrationOptions CreateOptions()
         {
             return new MigrationOptions

@@ -964,6 +964,47 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void BuildPlan_SkipsCollisionBetweenAlreadyMigratedAndMigrateComponent()
+        {
+            I2SourceModel model = SingleLanguageModel(
+                Term("UI/Menu/Title", I2TermType.Text, "Title"),
+                Term("UI/Menu/Subtitle", I2TermType.Text, "Subtitle"));
+
+            PlannedComponentAction first = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Title",
+                TargetComponentKind.TmpText);
+            first.GameObjectFileId = 1002;
+            first.ComponentFileId = 5002;
+            first.HasExistingLocalizer = true;
+            first.ExistingLocalizerType = LocalizerComponentKind.LocalizeStringEvent;
+            first.ExistingLocalizerTable = "UI";
+            first.ExistingLocalizerKey = "Menu/Title";
+            first.ExistingListenerMatchesTarget = true;
+
+            PlannedComponentAction second = Component(
+                "Root/Panel/Title",
+                "UI/Menu/Subtitle",
+                TargetComponentKind.TmpText);
+            second.GameObjectFileId = 1002;
+            second.ComponentFileId = 5003;
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(
+                model,
+                new MigrationOptions(),
+                null,
+                new List<PlannedComponentAction> { first, second });
+
+            Assert.That(plan.Components.Count, Is.EqualTo(2));
+            for (int i = 0; i < plan.Components.Count; i++)
+            {
+                Assert.That(plan.Components[i].Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            }
+
+            Assert.That(plan.Summary.ReviewActionRequiredCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public void RecalculateSummary_ReflectsCurrentLists()
         {
             I2SourceModel model = SingleLanguageModel(Term("UI/Title", I2TermType.Text, "Title"));

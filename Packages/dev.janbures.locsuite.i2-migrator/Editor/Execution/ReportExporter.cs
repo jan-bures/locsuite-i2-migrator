@@ -388,16 +388,112 @@ namespace LocSuite.I2Migrator.Editor.Execution
             string jsonPath = Path.Combine(directory, JsonReportFileName);
             string markdownPath = Path.Combine(directory, MarkdownReportFileName);
 
+            if (Directory.Exists(jsonPath))
+            {
+                if (result != null)
+                {
+                    result.JsonReportPath = string.Empty;
+                    result.MarkdownReportPath = string.Empty;
+                }
+
+                throw new IOException("Cannot write JSON report because a directory exists at '" + jsonPath + "'.");
+            }
+
+            if (Directory.Exists(markdownPath))
+            {
+                if (result != null)
+                {
+                    result.JsonReportPath = string.Empty;
+                    result.MarkdownReportPath = string.Empty;
+                }
+
+                throw new IOException("Cannot write Markdown report because a directory exists at '" + markdownPath + "'.");
+            }
+
             // Record the paths before serializing so the written JSON and Markdown already name
-            // the files that contain them.
+            // the files that contain them. Roll back files and paths if either write fails.
             if (result != null)
             {
                 result.JsonReportPath = jsonPath;
                 result.MarkdownReportPath = markdownPath;
             }
 
-            File.WriteAllText(jsonPath, ExportJson(plan, result, generatedUtc), Utf8NoBom);
-            File.WriteAllText(markdownPath, ExportMarkdown(plan, result, generatedUtc), Utf8NoBom);
+            string jsonContent = ExportJson(plan, result, generatedUtc);
+            string markdownContent = ExportMarkdown(plan, result, generatedUtc);
+
+            string token = Guid.NewGuid().ToString("N");
+            string tempJsonPath = Path.Combine(directory, "." + JsonReportFileName + "." + token + ".tmp");
+            string tempMarkdownPath = Path.Combine(directory, "." + MarkdownReportFileName + "." + token + ".tmp");
+            bool hadExistingJson = File.Exists(jsonPath);
+            byte[] backupJsonBytes = hadExistingJson ? File.ReadAllBytes(jsonPath) : null;
+            bool replacedJson = false;
+
+            try
+            {
+                File.WriteAllText(tempJsonPath, jsonContent, Utf8NoBom);
+                File.WriteAllText(tempMarkdownPath, markdownContent, Utf8NoBom);
+
+                if (hadExistingJson)
+                {
+                    File.Delete(jsonPath);
+                }
+
+                File.Move(tempJsonPath, jsonPath);
+                replacedJson = true;
+
+                if (File.Exists(markdownPath))
+                {
+                    File.Delete(markdownPath);
+                }
+
+                File.Move(tempMarkdownPath, markdownPath);
+            }
+            catch
+            {
+                TryDeleteFile(tempJsonPath);
+                TryDeleteFile(tempMarkdownPath);
+
+                if (replacedJson)
+                {
+                    TryDeleteFile(jsonPath);
+                    if (hadExistingJson && backupJsonBytes != null)
+                    {
+                        try
+                        {
+                            File.WriteAllBytes(jsonPath, backupJsonBytes);
+                        }
+                        catch (Exception)
+                        {
+                            // Best-effort restore of previous file.
+                        }
+                    }
+                }
+
+                if (result != null)
+                {
+                    result.JsonReportPath = string.Empty;
+                    result.MarkdownReportPath = string.Empty;
+                }
+
+                throw;
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return;
+            }
+
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception)
+            {
+                // Best-effort cleanup of temp/partial output.
+            }
         }
 
         private static void WriteOptions(JsonTextWriter writer, MigrationOptions options)

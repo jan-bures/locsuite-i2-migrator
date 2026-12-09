@@ -129,6 +129,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             try
             {
                 root = PrefabUtility.LoadPrefabContents(assetPath);
+                HashSet<long> liveMissingFileIds = CollectLiveMissingSlotFileIds(assetPath, root, originalYaml);
                 bool changed = false;
                 HashSet<long> removedI2FileIds = new HashSet<long>();
                 List<GameObject> roots = new List<GameObject> { root };
@@ -171,7 +172,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     RemoveMissingScriptsRecursive(root);
                     PrefabUtility.SaveAsPrefabAsset(root, assetPath);
                     AddUnique(mutatedAssets, assetPath);
-                    ReinsertYamlMissingScripts(assetPath, originalYaml, removedI2FileIds);
+                    ReinsertYamlMissingScripts(assetPath, originalYaml, liveMissingFileIds, removedI2FileIds);
                 }
             }
             finally
@@ -812,7 +813,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 "The exact I2 component recorded by the scan could not be matched unambiguously, so no sibling component was removed or disabled."));
         }
 
-        private static Component ResolveI2Component(
+        internal static Component ResolveI2Component(
             GameObject targetObject,
             PlannedComponentAction action,
             string originalYaml)
@@ -851,6 +852,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 {
                     return components[yamlSlot];
                 }
+
+                return null;
             }
 
             Component fallback = null;
@@ -973,9 +976,80 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 : 0;
         }
 
+        private static HashSet<long> CollectLiveMissingSlotFileIds(
+            string assetPath,
+            GameObject instanceRoot,
+            string originalYaml)
+        {
+            HashSet<long> missingIds = new HashSet<long>();
+            if (instanceRoot == null || string.IsNullOrEmpty(originalYaml))
+            {
+                return missingIds;
+            }
+
+            GameObject assetRoot = AssetDatabase.LoadMainAssetAtPath<GameObject>(assetPath);
+            if (assetRoot == null)
+            {
+                return missingIds;
+            }
+
+            List<YamlDocumentInfo> originalDocuments = ParseYamlDocuments(originalYaml);
+            Dictionary<long, List<long>> ordersByGameObject = new Dictionary<long, List<long>>();
+            for (int i = 0; i < originalDocuments.Count; i++)
+            {
+                if (originalDocuments[i].ClassId == 1 && !ordersByGameObject.ContainsKey(originalDocuments[i].FileId))
+                {
+                    ordersByGameObject.Add(originalDocuments[i].FileId, ParseComponentOrder(originalDocuments[i].Body));
+                }
+            }
+
+            CollectLiveMissingSlotsRecursive(instanceRoot.transform, assetRoot.transform, ordersByGameObject, missingIds);
+            return missingIds;
+        }
+
+        private static void CollectLiveMissingSlotsRecursive(
+            Transform instanceTransform,
+            Transform assetTransform,
+            Dictionary<long, List<long>> ordersByGameObject,
+            HashSet<long> missingIds)
+        {
+            if (instanceTransform == null || assetTransform == null)
+            {
+                return;
+            }
+
+            long goFileId = GetPersistentFileId(assetTransform.gameObject);
+            List<long> order;
+            if (goFileId != 0 && ordersByGameObject.TryGetValue(goFileId, out order))
+            {
+                Component[] components = instanceTransform.gameObject.GetComponents<Component>();
+                if (components.Length == order.Count)
+                {
+                    for (int i = 0; i < components.Length; i++)
+                    {
+                        if (components[i] == null)
+                        {
+                            missingIds.Add(order[i]);
+                        }
+                    }
+                }
+            }
+
+            int count = Math.Min(instanceTransform.childCount, assetTransform.childCount);
+            for (int i = 0; i < count; i++)
+            {
+                CollectLiveMissingSlotsRecursive(
+                    instanceTransform.GetChild(i),
+                    assetTransform.GetChild(i),
+                    ordersByGameObject,
+                    missingIds);
+            }
+        }
+
         private static void ReinsertYamlMissingScripts(
             string assetPath,
             string originalYaml,
+            HashSet<long> liveMissingFileIds,
             HashSet<long> removedI2FileIds)
         {
             if (string.IsNullOrEmpty(originalYaml))
@@ -999,7 +1073,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 }
             }
 
-            List<YamlDocumentInfo> missingDocuments = CollectMissingScriptDocuments(originalDocuments);
+            List<YamlDocumentInfo> missingDocuments = CollectMissingScriptDocuments(originalDocuments, liveMissingFileIds);
             if (missingDocuments.Count == 0)
             {
                 return;
@@ -1089,7 +1163,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
         }
 
-        private static List<YamlDocumentInfo> CollectMissingScriptDocuments(List<YamlDocumentInfo> documents)
+        private static List<YamlDocumentInfo> CollectMissingScriptDocuments(
+            List<YamlDocumentInfo> documents,
+            HashSet<long> liveMissingFileIds)
         {
             List<YamlDocumentInfo> missing = new List<YamlDocumentInfo>();
             for (int i = 0; i < documents.Count; i++)
@@ -1102,7 +1178,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
                 bool unresolved = string.IsNullOrEmpty(document.ScriptGuid) ||
                                   string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(document.ScriptGuid));
-                if (unresolved)
+                if (unresolved || (liveMissingFileIds != null && liveMissingFileIds.Contains(document.FileId)))
                 {
                     missing.Add(document);
                 }
