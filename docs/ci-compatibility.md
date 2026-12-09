@@ -24,7 +24,7 @@ Last updated: 09.12.2026
   `Editor/Scanning/CSharpUsageScanner.cs`, `Editor/Scanning/YamlScenePrefabScanner.cs`.
 - Tests: `CSharpUsageScannerTests`, `I2CsvParserTests`, `I2ParameterConverterTests`,
   `I2YamlSourceParserTests`, `MigrationPlannerTests`, `ReportExporterTests`,
-  `YamlScenePrefabScannerTests` — **251 tests** locally.
+  `YamlScenePrefabScannerTests` — **285 tests** locally.
 
 **Excluded (Unity EditMode only, via `run-unity-tests.ps1` / the GameCI lane):**
 
@@ -47,9 +47,17 @@ and the run aborts if a Unity `using` directive appears.
   `timeout-minutes` set, concurrency cancels superseded runs.
 - Job `secret-free-checks` (`ubuntu-latest`, pwsh):
   1. PyYAML parse of all `.github/workflows/*.yml`.
-  2. PowerShell AST parse of every `scripts/*.ps1`.
-  3. `run-pure-csharp-tests.ps1 -Configuration Release` (.NET 8 SDK).
-  4. Evaluator smoke test: synthetic pass XML+log is accepted;
+  2. Matrix-plan preflight: extracts the real `plan` step script from
+     `unity-compatibility.yml` and runs it locally for all four
+     `workflow_dispatch` modes × empty/populated optional version vars,
+     asserting each emitted `matrix=` line is single-line JSON containing
+     an `include` array.
+  3. PowerShell AST parse of every `scripts/*.ps1`.
+  4. `run-pure-csharp-tests.ps1 -Configuration Release` (.NET 8 SDK).
+     The TRX gate now reads `executed`/`total`/`failed`/`error` counters
+     and fails when `executed <= 0`, `executed != total`, or any
+     failed/error — discovered-but-never-run tests cannot pass.
+  5. Evaluator smoke test: synthetic pass XML+log is accepted;
      failed-test XML and compiler-warning log fixtures are rejected
      (`run-unity-tests.ps1 -EvaluateOnly`).
 - Job `release-rc-gate` (`windows-latest`): `verify-release-rc.ps1 -AllowDirty`.
@@ -84,19 +92,23 @@ floor and narrower than "everything".
 #### Runner, disk, and image assumptions
 
 - `ubuntu-latest` ships ~14 GB free. Each lane runs a cleanup step
-  (`df -h` before/after) removing unused SDKs (`android`, `ghc`, `dotnet`,
-  `powershell`, `CodeQL`, `boost`) and pruning docker images before pulling
-  `unityci/editor` (~3–5 GB compressed per tag).
+  (`df -h` before/after) removing unused SDKs (`android`, `ghc`/`ghcup`,
+  `dotnet`, `CodeQL`, `boost`) and pruning docker images before pulling
+  `unityci/editor` (~3–5 GB compressed per tag). `pwsh`/PowerShell is
+  deliberately **kept** — the evaluator step needs it.
 - Docker image: `game-ci/unity-test-runner@v4` with explicit
   `customImage: unityci/editor:ubuntu-<version>-base-4.0.0`.
   **Verified on Docker Hub (09.12.2026)** for all three core versions
   (`ubuntu-6000.0.85f2-base-4.0.0`, `ubuntu-6000.3.11f1-base-4.0.0`,
   `ubuntu-6000.6.8f1-base-4.0.0`). The `-base` tag is assumed sufficient for
-  EditMode tests; if GameCI requires a target-platform suffix, override with
-  repo var `UNITY_EDITOR_IMAGE` (full image ref) or `UNITY_EDITOR_IMAGE_ROLLING`
-  (tag suffix, default `4.0.0`). For var-configured 6000.1–6000.5 versions the
-  same tag pattern is assumed — verify the tag exists on Docker Hub before
-  setting the version var.
+  EditMode tests; if GameCI requires a target-platform suffix, override the
+  rolling suffix with repo var `UNITY_EDITOR_IMAGE_ROLLING` (default `4.0.0`).
+  `UNITY_EDITOR_IMAGE` (full image ref) is honored **only** for the
+  `smoke-6.0` single-lane debug override — every matrix lane always resolves
+  its own `unityci/editor:ubuntu-<version>-base-<rolling>` tag, so one var
+  can never silently relabel all lanes. For var-configured
+  6000.1–6000.5 versions the same tag pattern is assumed — verify the tag
+  exists on Docker Hub before setting the version var.
 - `githubToken` is intentionally **not** passed: with `contents: read` the
   action cannot create check runs; results are consumed via uploaded
   artifacts instead.
@@ -107,10 +119,11 @@ floor and narrower than "everything".
 
 #### Per-lane flow (headless job)
 
-1. Build disposable project at `$GITHUB_WORKSPACE/.ci-project` (inside
-   `RUNNER_TEMP`-adjacent workspace, **outside** `TestProject/`): copies
+1. Build disposable project at `$GITHUB_WORKSPACE/ci-project` (a **visible**,
+   non-dot directory — `actions/upload-artifact@v4` silently excludes
+   dot-prefixed paths): copies
    `TestProject/Assets`, **vendors the package into
-   `.ci-project/Packages/dev.janbures.locsuite.i2-migrator`** and rewrites
+   `ci-project/Packages/dev.janbures.locsuite.i2-migrator`** and rewrites
    `Packages/manifest.json` to `"file:dev.janbures.locsuite.i2-migrator"`
    (`file:` paths resolve relative to the project's `Packages/` folder, so
    this is container-portable — no host `$GITHUB_WORKSPACE` paths inside
@@ -118,17 +131,23 @@ floor and narrower than "everything".
    the matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
    is never modified.
 2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, relative
-   `projectPath: .ci-project` / `artifactsPath: artifacts`.
+   `projectPath: ci-project` / `artifactsPath: artifacts`.
 3. CLI smoke: raw `docker run -v $CI_PROJECT_DIR:/project` of the same
    image executing `I2MigratorCli.RunFromCommandLine` (`--mode dry-run
    --report-dir smoke/Reports/CiSmoke`) against the synthetic clean-room
-   CSV fixture. Logs live under `.ci-project/smoke/` so they can never be
-   confused with EditMode results.
+   CSV fixture. Logs live under `ci-project/smoke/` so they can never be
+   confused with EditMode results. The step then asserts **both**
+   `migration-report.json` and `migration-report.md` exist and are
+   non-empty (`test -s`) — a missing/empty report fails the lane.
 4. `run-unity-tests.ps1 -EvaluateOnly` over the produced NUnit XML + editor
-   log (same gate as local runs). The evaluator prefers the GameCI
-   `artifacts/` dir and explicitly excludes `smoke/` paths and the
-   `ci-cli-smoke`/`license-*` logs, so the CLI smoke log can never be
-   evaluated as the EditMode log.
+   log (same gate as local runs). GameCI v4 writes deterministic outputs
+   into `artifactsPath` — `artifacts/editmode-results.xml` (NUnit XML) and
+   `artifacts/editmode.log` (the `-logFile` Unity editor log; no
+   `customParameters: -logFile` override is needed or wanted, since GameCI
+   sets `-logFile` itself). The evaluator binds **strictly** to those two
+   files — there is no fallback to `ci-project` logs, so the CLI smoke log
+   (`ci-cli-smoke.log`, `license-activate.log`, `license-return.log` under
+   `ci-project/smoke/`) can never be evaluated as the EditMode log.
 5. `actions/upload-artifact@v4` (`retention-days: 7`, `if: always()`).
 
 #### License activation inside raw `docker run` (CLI smoke + screenshots)
@@ -138,12 +157,16 @@ raw-docker lanes therefore:
 
 - **Personal (`UNITY_LICENSE`):** write the secret verbatim (never echoed)
   to `/root/.local/share/unity3d/Unity/Unity_lic.ulf` inside the container.
-- **Pro (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`):** run a
-  `-batchmode -nographics -serial/-username/-password -quit` activation
-  pass, then register an `EXIT` trap that ALWAYS runs
-  `-returnlicense -username/-password -quit` — license seats are returned
-  even when the test/screenshot step fails. Seat leaks are not acceptable
-  on shared CI minutes.
+- **Pro (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`):** install an
+  `EXIT` trap running `-returnlicense -username/-password -quit` **before**
+  the `-serial/-username/-password -quit` activation pass, so even a
+  mid-activation failure attempts a seat return. Honest caveat: the trap is
+  **best-effort** (`|| true` inside the trap) — if the container dies hard
+  (OOM kill, `docker run --rm` teardown racing the trap, editor binary
+  missing), the return may not complete and a seat can leak until Unity's
+  seat timeout reclaims it. Seat leaks are still not acceptable on shared CI
+  minutes, which is why activation failures surface as lane failures for
+  review rather than being silently retried forever.
 
 This is **unverified on hosted runners** (first `smoke-6.0` dispatch will
 confirm); the GameCI test-runner step itself handles activation through
@@ -153,8 +176,11 @@ its own entrypoint and is unaffected.
 
 - Runs **only** on `workflow_dispatch` with `include_screenshots: true`,
   pinned to `6000.0.85f2`, `ubuntu-latest`, `xvfb-run -a -s "-screen 0
-  1280x800x24"`.
-- Builds a second disposable project (same vendored-package approach) and
+  1280x800x24"`, with `continue-on-error: true` — opting in can never fail
+  the workflow even if xvfb/license/capture breaks.
+- Builds a second disposable project at the **visible** `ci-project-shots/`
+  dir (same vendored-package approach; dot-prefixed dirs are silently
+  excluded by `actions/upload-artifact@v4`) and
   drops a temporary `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside
   the disposable project** (never committed). `Capture()` opens
   `I2MigratorWindow` via `EditorWindow.GetWindow`, forces a 1280×800
@@ -205,8 +231,8 @@ its own entrypoint and is unaffected.
 ### Locally verified (this machine, 09.12.2026)
 
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-pure-csharp-tests.ps1`
-  → `dotnet test exit: 0 | TRX total: 251 | TRX failed+error: 0` — **251 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1).
-- `pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1` → same result, **251/251** (pwsh 7.7.0).
+  → `dotnet test exit: 0 | TRX executed: 285 | TRX total: 285 | TRX failed+error: 0` — **285 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1).
+- `pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1` → same result, **285/285** (pwsh 7.7.0).
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty` → `RESULT: PASSED` (all 9 static checks; git-status check skipped via `-AllowDirty`).
 - Docker Hub tag check via API: `ubuntu-6000.0.85f2-base-4.0.0`,
   `ubuntu-6000.3.11f1-base-4.0.0`, `ubuntu-6000.6.8f1-base-4.0.0` all exist.
@@ -221,9 +247,10 @@ its own entrypoint and is unaffected.
 - Evaluator smoke fixtures inside `pr-gate.yml` (fixtures mirror the
   evaluator's expected XML/log shapes; the evaluator itself is locally
   proven via `-EvaluateOnly`).
-- GameCI EditMode run inside `unityci/editor:ubuntu-*-base-4.0.0`.
-- Artifact XML/log discovery paths in the "Evaluate EditMode XML + Unity
-  log" step (searches `artifacts/` and the disposable project recursively).
+- GameCI EditMode run inside `unityci/editor:ubuntu-*-base-4.0.0`,
+  including the deterministic `artifacts/editmode-results.xml` /
+  `artifacts/editmode.log` discovery contract the evaluator now binds to,
+  and the `artifacts/actual-unity-version.txt` provenance record.
 - Raw `docker run` license activation for the CLI smoke step.
 - The entire `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import
   availability, PNG validity).

@@ -186,26 +186,33 @@ try {
             Select-Object -First 1
 
         $executed = 0
+        $total = 0
         $trxFailed = 0
         if ($null -ne $trxFile) {
             [xml]$trx = Get-Content -LiteralPath $trxFile.FullName -Raw -Encoding UTF8
             $counters = $trx.TestRun.ResultSummary.Counters
             if ($null -ne $counters) {
-                $executed = [int]$counters.total
+                $executed = [int]$counters.executed
+                $total = [int]$counters.total
                 $trxFailed = [int]$counters.failed + [int]$counters.error
             }
         }
 
         Write-Host ""
-        Write-Host ("    dotnet test exit: {0} | TRX total: {1} | TRX failed+error: {2}" -f $testExit, $executed, $trxFailed)
+        Write-Host ("    dotnet test exit: {0} | TRX executed: {1} | TRX total: {2} | TRX failed+error: {3}" -f $testExit, $executed, $total, $trxFailed)
 
         if ($testExit -ne 0 -or $trxFailed -gt 0) {
             throw "Pure-C# tests failed (dotnet test exit $testExit, TRX failed+error $trxFailed)."
         }
+        # Discovered-but-never-executed tests (executed=0, total>0) must fail:
+        # `total` alone counts discovered tests, not actual executions.
         if ($executed -le 0) {
             throw "Pure-C# test run executed zero tests - the suite is empty or misconfigured."
         }
-        Write-Host ("    Executed {0} tests, 0 failures." -f $executed) -ForegroundColor Green
+        if ($executed -ne $total) {
+            throw "Pure-C# TRX mismatch: executed=$executed but total=$total discovered tests - some tests never ran."
+        }
+        Write-Host ("    Executed {0} of {1} tests, 0 failures." -f $executed, $total) -ForegroundColor Green
     } finally {
         Pop-Location
     }
