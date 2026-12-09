@@ -386,10 +386,22 @@ namespace LocSuite.I2Migrator.Editor.Execution
                        "' (" + ex.Message + "). Choose a writable directory before applying the migration.";
             }
 
-            if (File.Exists(directory))
+            string cursor = directory;
+            while (!string.IsNullOrEmpty(cursor))
             {
-                return "The report output directory points at an existing file: '" + directory +
-                       "'. Choose a directory path before applying the migration.";
+                if (File.Exists(cursor))
+                {
+                    return "The report output directory points at or under an existing file: '" + cursor +
+                           "'. Choose a directory path before applying the migration.";
+                }
+
+                string parent = Path.GetDirectoryName(cursor);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cursor, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                cursor = parent;
             }
 
             string jsonPath = Path.Combine(directory, ReportExporter.JsonReportFileName);

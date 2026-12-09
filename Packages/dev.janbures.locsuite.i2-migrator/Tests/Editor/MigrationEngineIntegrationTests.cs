@@ -1191,7 +1191,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             GameObject contents = PrefabUtility.LoadPrefabContents(_prefabPath);
             try
             {
-                Transform title = FindChild(contents.transform, "Root/Title");
+                Transform title = FindChild(contents.transform, "MigrationTarget/Title");
                 Assert.That(title.GetComponent<LocalizeStringEvent>(), Is.Null,
                     "No localizer may be wired when the I2 term changed after the preview.");
             }
