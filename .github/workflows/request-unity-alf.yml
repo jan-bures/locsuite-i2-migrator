@@ -1,0 +1,83 @@
+name: Request Unity Activation File (.alf)
+
+# Secret-free workflow that boots the exact GameCI unityci/editor Linux
+# container used by unity-compatibility.yml and exports its manual activation
+# request file (Unity_v*.alf). Because the .alf captures the container's own
+# Machine Id, the resulting .ulf matches hosted ubuntu-latest GameCI runs
+# without storing any Unity account password in GitHub Secrets.
+
+on:
+  workflow_dispatch:
+    inputs:
+      unity_version:
+        description: 'Unity Editor version (must match a unityci/editor:ubuntu-<version>-base tag)'
+        required: true
+        default: '6000.0.85f2'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  request-alf:
+    name: Generate Linux container .alf (${{ inputs.unity_version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Free disk space on standard runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /usr/share/dotnet \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          docker image prune -af >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Generate manual activation file (.alf) inside unityci/editor
+        shell: bash
+        env:
+          UNITY_VERSION: ${{ inputs.unity_version }}
+          IMAGE_ROLLING: ${{ vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0' }}
+        run: |
+          set -euo pipefail
+          IMAGE="unityci/editor:ubuntu-${UNITY_VERSION}-base-${IMAGE_ROLLING}"
+          mkdir -p alf-out
+          docker run --rm \
+            -v "$PWD/alf-out:/out" -w /out \
+            "$IMAGE" \
+            unity-editor -batchmode -nographics -quit -createManualActivationFile -logFile /out/create-alf.log || true
+
+          ls -la alf-out
+          grep -i 'Machine Id:' alf-out/create-alf.log || true
+
+          shopt -s nullglob
+          alf_files=(alf-out/Unity_v*.alf)
+          if [ "${#alf_files[@]}" -eq 0 ]; then
+            echo "::error::No Unity_v*.alf file was created."
+            tail -n 60 alf-out/create-alf.log 2>/dev/null || true
+            exit 1
+          fi
+          found_nonempty=0
+          for f in "${alf_files[@]}"; do
+            if [ -s "$f" ]; then
+              echo "Generated non-empty activation file: $f ($(wc -c < "$f") bytes)"
+              found_nonempty=1
+            fi
+          done
+          if [ "$found_nonempty" -ne 1 ]; then
+            echo "::error::Generated Unity_v*.alf file is empty."
+            exit 1
+          fi
+
+      - name: Upload .alf activation artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-${{ inputs.unity_version }}-alf
+          path: |
+            alf-out/Unity_v*.alf
+            alf-out/create-alf.log
+          retention-days: 1
+          if-no-files-found: warn
