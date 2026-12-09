@@ -163,8 +163,11 @@ namespace LocSuite.I2Migrator.Editor.Execution
             for (int i = 0; i < plan.Entries.Count; i++)
             {
                 PlannedEntryAction entry = plan.Entries[i];
-                if (entry == null || entry.Action == EntryActionKind.SkipUnsupportedType)
+                if (entry == null ||
+                    (entry.Action != EntryActionKind.Add && entry.Action != EntryActionKind.Update))
                 {
+                    // Only writes are grouped. A table whose entries are all skipped, held for
+                    // manual review, unsupported, or unchanged must not create a new collection.
                     continue;
                 }
 

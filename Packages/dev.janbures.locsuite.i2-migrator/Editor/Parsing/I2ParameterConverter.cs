@@ -32,13 +32,21 @@ namespace LocSuite.I2Migrator.Editor.Parsing
     /// Only <c>{[PARAM]}</c> is an I2 parameter; a bare <c>{name}</c> in raw I2 text is literal
     /// text and is never promoted. When any <c>{[...]}</c> construct in a term cannot be
     /// converted, the whole term is left un-promoted so a partially converted Smart String can
-    /// never reach <c>SmartFormatter</c>.
+    /// never reach <c>SmartFormatter</c>. Any <c>[i2p_*]</c> plural tag (closed or unterminated)
+    /// likewise holds the whole translation for manual review.
     /// </remarks>
     public static class I2ParameterConverter
     {
-        private static readonly Regex PluralTagPattern = new Regex(
-            "\\[i2p_[^\\]]*\\]",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private const string PluralTagPrefix = "[i2p_";
+
+        private static readonly string[] KnownPluralBranchNames =
+        {
+            "plural", "zero", "one", "two", "few", "many", "other"
+        };
+
+        private static readonly Regex CountPlaceholderPattern = new Regex(
+            "\\{\\[([A-Za-z_][A-Za-z0-9_]*)\\]\\}",
+            RegexOptions.CultureInvariant);
 
         private static readonly Regex GenderTagPattern = new Regex(
             "\\[i2g_[^\\]]*\\]",
@@ -76,10 +84,431 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return result;
             }
 
+            ManualReviewItem pluralReview = TryCreatePluralReview(input, termKey, localeCode, sourcePath);
+            if (pluralReview != null)
+            {
+                result.ConvertedText = input;
+                result.IsSmart = false;
+                result.ParameterNames.Clear();
+                result.ReviewItems.Add(pluralReview);
+                return result;
+            }
+
             CollectTagReviews(input, termKey, localeCode, sourcePath, result.ReviewItems);
             return inputIsSmart
                 ? ConvertSmartInput(input, termKey, localeCode, sourcePath, result)
                 : ConvertRawInput(input, termKey, localeCode, sourcePath, result);
+        }
+
+        /// <summary>
+        /// Builds the single review item Phase 1 emits for one translation that contains an I2
+        /// plural tag. Returns <c>null</c> when the input has no <c>[i2p_</c> token.
+        /// </summary>
+        /// <remarks>
+        /// Phase 1 never promotes, rewrites, or guesses plural branches. The whole translation is
+        /// held back so a person can confirm the count argument and the locale's plural rules.
+        /// </remarks>
+        /// <param name="input">The translation text to inspect.</param>
+        /// <param name="termKey">Optional term key used to populate the review item.</param>
+        /// <param name="localeCode">Optional locale code used to populate the review item.</param>
+        /// <param name="sourcePath">Optional source path used to populate the review item.</param>
+        public static ManualReviewItem TryCreatePluralReview(
+            string input,
+            string termKey = null,
+            string localeCode = null,
+            string sourcePath = null)
+        {
+            if (string.IsNullOrEmpty(input))
+            {
+                return null;
+            }
+
+            List<string> closedTags = new List<string>();
+            List<string> unterminatedTags = new List<string>();
+            CollectPluralTags(input, closedTags, unterminatedTags);
+            if (closedTags.Count == 0 && unterminatedTags.Count == 0)
+            {
+                return null;
+            }
+
+            return CreateReview(
+                ManualReviewCategory.PluralRule,
+                ManualReviewSeverity.ActionRequired,
+                sourcePath,
+                termKey,
+                localeCode,
+                input,
+                BuildPluralSuggestedAction(localeCode),
+                BuildPluralDetails(input, closedTags, unterminatedTags));
+        }
+
+        private static void CollectPluralTags(
+            string input,
+            List<string> closedTags,
+            List<string> unterminatedTags)
+        {
+            int index = 0;
+            while (index < input.Length)
+            {
+                int start = input.IndexOf(PluralTagPrefix, index, StringComparison.OrdinalIgnoreCase);
+                if (start < 0)
+                {
+                    return;
+                }
+
+                int end = input.IndexOf(']', start + PluralTagPrefix.Length);
+                if (end < 0)
+                {
+                    unterminatedTags.Add(input.Substring(start));
+                    return;
+                }
+
+                closedTags.Add(input.Substring(start, end + 1 - start));
+                index = end + 1;
+            }
+        }
+
+        private static string BuildPluralDetails(
+            string input,
+            List<string> closedTags,
+            List<string> unterminatedTags)
+        {
+            List<string> lines = new List<string>();
+
+            List<string> placeholders = CollectValidPlaceholders(input);
+            if (placeholders.Count == 0)
+            {
+                lines.Add("No count placeholder was found, so the plural count argument cannot be identified.");
+            }
+            else if (placeholders.Count == 1)
+            {
+                lines.Add(
+                    "The runtime binding and numeric type of placeholder `" + placeholders[0] +
+                    "` cannot be verified statically.");
+            }
+            else
+            {
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < placeholders.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        names.Append(i == placeholders.Count - 1 ? " or " : ", ");
+                    }
+
+                    names.Append('`').Append(placeholders[i]).Append('`');
+                }
+
+                lines.Add("The plural count could be " + names + ".");
+            }
+
+            bool hasExplicitDefault = false;
+            List<string> unknownTags = new List<string>();
+            for (int i = 0; i < closedTags.Count; i++)
+            {
+                string name = GetPluralTagName(closedTags[i]);
+                if (string.Equals(name, "plural", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasExplicitDefault = true;
+                }
+
+                if (string.Equals(name, "other", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines.Add("`[i2p_Other]` has no documented I2 branch meaning.");
+                }
+                else if (!IsKnownPluralBranch(name))
+                {
+                    unknownTags.Add(closedTags[i]);
+                }
+            }
+
+            lines.Add(hasExplicitDefault
+                ? "The explicit `[i2p_Plural]` general default branch is present."
+                : "No `[i2p_Plural]` general default branch is present, so the default branch is omitted.");
+
+            for (int i = 0; i < unknownTags.Count; i++)
+            {
+                lines.Add("`" + unknownTags[i] + "` has no documented branch meaning.");
+            }
+
+            for (int i = 0; i < unterminatedTags.Count; i++)
+            {
+                lines.Add("The I2 plural tag `" + unterminatedTags[i] + "` is missing its closing `]`.");
+            }
+
+            List<string> duplicateLines = BuildDuplicateLines(closedTags);
+            for (int i = 0; i < duplicateLines.Count; i++)
+            {
+                lines.Add(duplicateLines[i]);
+            }
+
+            string unsafeLine = BuildUnsafeCharacterLine(input, closedTags, unterminatedTags);
+            if (unsafeLine != null)
+            {
+                lines.Add(unsafeLine);
+            }
+
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (i > 0)
+                {
+                    builder.Append('\n');
+                }
+
+                builder.Append(lines[i]);
+            }
+
+            return builder.ToString();
+        }
+
+        private static List<string> BuildDuplicateLines(List<string> closedTags)
+        {
+            List<string> lines = new List<string>();
+            HashSet<string> reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < closedTags.Count; i++)
+            {
+                string name = GetPluralTagName(closedTags[i]);
+                if (name.Length == 0 || !reported.Add(name))
+                {
+                    continue;
+                }
+
+                string first = null;
+                List<string> otherSpellings = new List<string>();
+                for (int j = 0; j < closedTags.Count; j++)
+                {
+                    if (!string.Equals(
+                            GetPluralTagName(closedTags[j]),
+                            name,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (first == null)
+                    {
+                        first = closedTags[j];
+                        continue;
+                    }
+
+                    if (string.Equals(closedTags[j], first, StringComparison.Ordinal) ||
+                        otherSpellings.Contains(closedTags[j]))
+                    {
+                        continue;
+                    }
+
+                    otherSpellings.Add(closedTags[j]);
+                }
+
+                int occurrences = 0;
+                for (int j = 0; j < closedTags.Count; j++)
+                {
+                    if (string.Equals(
+                            GetPluralTagName(closedTags[j]),
+                            name,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        occurrences++;
+                    }
+                }
+
+                if (occurrences < 2)
+                {
+                    continue;
+                }
+
+                StringBuilder line = new StringBuilder();
+                line.Append("The plural tag `").Append(first).Append("` is duplicated");
+                if (otherSpellings.Count > 0)
+                {
+                    line.Append(" (also written as ");
+                    for (int k = 0; k < otherSpellings.Count; k++)
+                    {
+                        if (k > 0)
+                        {
+                            line.Append(k == otherSpellings.Count - 1 ? " or " : ", ");
+                        }
+
+                        line.Append('`').Append(otherSpellings[k]).Append('`');
+                    }
+
+                    line.Append(')');
+                }
+
+                line.Append('.');
+                lines.Add(line.ToString());
+            }
+
+            return lines;
+        }
+
+        private static string BuildUnsafeCharacterLine(
+            string input,
+            List<string> closedTags,
+            List<string> unterminatedTags)
+        {
+            bool[] masked = new bool[input.Length];
+
+            MatchCollection placeholders = CountPlaceholderPattern.Matches(input);
+            for (int i = 0; i < placeholders.Count; i++)
+            {
+                MaskRange(masked, placeholders[i].Index, placeholders[i].Length);
+            }
+
+            for (int i = 0; i < closedTags.Count; i++)
+            {
+                MaskTag(masked, input, closedTags[i]);
+            }
+
+            for (int i = 0; i < unterminatedTags.Count; i++)
+            {
+                MaskTag(masked, input, unterminatedTags[i]);
+            }
+
+            char[] candidates = { '|', '{', '}', '\\' };
+            List<char> found = new List<char>();
+            for (int i = 0; i < input.Length; i++)
+            {
+                if (masked[i])
+                {
+                    continue;
+                }
+
+                char c = input[i];
+                for (int j = 0; j < candidates.Length; j++)
+                {
+                    if (c == candidates[j] && !found.Contains(c))
+                    {
+                        found.Add(c);
+                    }
+                }
+            }
+
+            if (found.Count == 0)
+            {
+                return null;
+            }
+
+            StringBuilder builder = new StringBuilder();
+            builder.Append("The literal characters ");
+            for (int i = 0; i < found.Count; i++)
+            {
+                if (i > 0)
+                {
+                    builder.Append(i == found.Count - 1 ? " and " : ", ");
+                }
+
+                builder.Append('`').Append(found[i]).Append('`');
+            }
+
+            builder.Append(" outside `{[PARAM]}` placeholders can split or break Smart String plural branches.");
+            return builder.ToString();
+        }
+
+        private static void MaskTag(bool[] masked, string input, string tag)
+        {
+            int index = 0;
+            while (index <= input.Length - tag.Length)
+            {
+                int found = input.IndexOf(tag, index, StringComparison.Ordinal);
+                if (found < 0)
+                {
+                    return;
+                }
+
+                MaskRange(masked, found, tag.Length);
+                index = found + tag.Length;
+            }
+        }
+
+        private static void MaskRange(bool[] masked, int start, int length)
+        {
+            int end = start + length;
+            for (int i = start; i < end && i < masked.Length; i++)
+            {
+                if (i >= 0)
+                {
+                    masked[i] = true;
+                }
+            }
+        }
+
+        private static List<string> CollectValidPlaceholders(string input)
+        {
+            List<string> names = new List<string>();
+            MatchCollection matches = CountPlaceholderPattern.Matches(input);
+            for (int i = 0; i < matches.Count; i++)
+            {
+                string name = matches[i].Groups[1].Value;
+                if (!names.Contains(name))
+                {
+                    names.Add(name);
+                }
+            }
+
+            return names;
+        }
+
+        private static string GetPluralTagName(string tag)
+        {
+            if (string.IsNullOrEmpty(tag) || tag.Length <= PluralTagPrefix.Length)
+            {
+                return string.Empty;
+            }
+
+            int end = tag.Length;
+            if (tag[end - 1] == ']')
+            {
+                end--;
+            }
+
+            int start = PluralTagPrefix.Length;
+            return end > start ? tag.Substring(start, end - start) : string.Empty;
+        }
+
+        private static bool IsKnownPluralBranch(string name)
+        {
+            for (int i = 0; i < KnownPluralBranchNames.Length; i++)
+            {
+                if (string.Equals(KnownPluralBranchNames[i], name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string BuildPluralSuggestedAction(string localeCode)
+        {
+            if (IsEnglishLocale(localeCode))
+            {
+                return "Confirm which argument supplies the count. Pass it as a numeric `count` and use " +
+                       "`{count:plural:one item|{} items}` for English if those branches match your project's rules. " +
+                       "For a different rule, select separate localized entries in code. " +
+                       "Verify the output before switching the component.";
+            }
+
+            return "Confirm which argument supplies the count for locale '" + localeCode + "'. " +
+                   "Pass a numeric count parameter, verify Unity SmartFormat's plural rule for '" + localeCode + "' " +
+                   "(or select separate localized entries in code), and verify the rendered output before switching the component.";
+        }
+
+        private static bool IsEnglishLocale(string localeCode)
+        {
+            if (string.IsNullOrEmpty(localeCode))
+            {
+                return true;
+            }
+
+            if (string.Equals(localeCode, "en", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return localeCode.StartsWith("en-", StringComparison.OrdinalIgnoreCase) ||
+                   localeCode.StartsWith("en_", StringComparison.OrdinalIgnoreCase);
         }
 
         private static ParameterConversionResult ConvertRawInput(
@@ -554,17 +983,6 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             string sourcePath,
             List<ManualReviewItem> items)
         {
-            AddTagReviews(
-                input,
-                PluralTagPattern,
-                ManualReviewCategory.PluralRule,
-                "Replace the I2 plural tag with separate terms or a Unity Smart Strings plural formatter.",
-                "I2 plural rules cannot be translated into Unity Smart Strings automatically.",
-                termKey,
-                localeCode,
-                sourcePath,
-                items);
-
             AddTagReviews(
                 input,
                 GenderTagPattern,

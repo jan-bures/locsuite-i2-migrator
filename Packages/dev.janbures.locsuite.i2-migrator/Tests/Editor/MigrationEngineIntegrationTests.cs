@@ -358,7 +358,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             StringAssert.Contains("\"succeeded\": true", json);
             StringAssert.Contains("\"jsonReportPath\":", json);
             StringAssert.Contains("- Succeeded: yes", markdown);
-            StringAssert.Contains("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |", markdown);
+            StringAssert.Contains("| Category | Severity | Asset | Object | Term | Locale | Original | Suggested Action | Details |", markdown);
             StringAssert.Contains("Components skipped (manual review)", markdown);
         }
 
@@ -777,6 +777,110 @@ namespace LocSuite.I2Migrator.Editor.Tests
             IList<Comment> comments = entry.GetMetadatas<Comment>();
             Assert.That(comments.Count, Is.EqualTo(1));
             Assert.That(comments[0].CommentText, Is.EqualTo("Updated score description"));
+        }
+
+        [Test]
+        public void Execute_UnresolvedPluralEntryKeepsDependentI2ComponentAndMigratesSiblings()
+        {
+            string prefabPath = CreatePluralContractPrefab();
+
+            I2SourceModel model = new I2SourceModel
+            {
+                SourceName = "PluralContract",
+                SourcePath = "Assets/PluralContract.asset",
+                SourceKind = I2SourceKind.YamlAsset
+            };
+            model.Languages.Add(new I2LanguageEntry { Name = "English", Code = "en" });
+            model.Languages.Add(new I2LanguageEntry { Name = "Japanese", Code = "ja" });
+            model.Languages.Add(new I2LanguageEntry { Name = "French", Code = "fr" });
+
+            model.Terms.Add(new I2TermEntry
+            {
+                Term = "UI/AppleCount",
+                TermType = I2TermType.Text,
+                HasExplicitTermType = true,
+                Translations = new List<string>
+                {
+                    "{[COUNT]} [i2p_One] apple [i2p_Other] apples",
+                    "{[COUNT]} [i2p_Other] りんご",
+                    "{[COUNT]} pommes"
+                }
+            });
+            model.Terms.Add(new I2TermEntry
+            {
+                Term = "UI/Title",
+                TermType = I2TermType.Text,
+                HasExplicitTermType = true,
+                Translations = new List<string> { "Title", "タイトル", "Titre" }
+            });
+
+            MigrationOptions options = CreateOptions();
+            options.ScanCSharpScripts = false;
+            options.PreserveExistingEntriesOnRerun = false;
+            options.RemoveI2ComponentsAfterMigration = true;
+
+            MigrationResult dryRun = MigrationEngine.RunDryRun(model, options, new[] { prefabPath }, null);
+            Assert.That(dryRun.Succeeded, Is.True, string.Join("\n", dryRun.Errors));
+            Assert.That(dryRun.Plan.Summary.EntriesSkipManualReview, Is.EqualTo(2));
+            Assert.That(
+                dryRun.Plan.Entries.Single(entry => entry.EntryKey == "AppleCount" && entry.LocaleCode == "en").Action,
+                Is.EqualTo(EntryActionKind.SkipManualReview));
+            Assert.That(
+                dryRun.Plan.Entries.Single(entry => entry.EntryKey == "AppleCount" && entry.LocaleCode == "fr").Action,
+                Is.EqualTo(EntryActionKind.Add));
+            Assert.That(
+                dryRun.Plan.Components.Single(component => component.PrimaryTerm == "UI/AppleCount").Action,
+                Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(
+                dryRun.Plan.Components.Single(component => component.PrimaryTerm == "UI/Title").Action,
+                Is.EqualTo(ComponentActionKind.Migrate));
+
+            List<string> created = new List<string>();
+            LocaleProvisioner.EnsureLocalizationSettings(options, created);
+            List<Locale> locales = LocaleProvisioner.ProvisionLocales(dryRun.Plan, options, created);
+            string tablesDirectory = _tempRoot + "/Generated/Tables";
+            Directory.CreateDirectory(FullPath(tablesDirectory));
+            AssetDatabase.Refresh();
+            StringTableCollection collection = LocalizationEditorSettings.CreateStringTableCollection("UI", tablesDirectory, locales);
+            StringTable englishTable = collection.GetTable(new LocaleIdentifier("en")) as StringTable;
+            if (englishTable == null)
+            {
+                englishTable = collection.AddNewTable(new LocaleIdentifier("en")) as StringTable;
+            }
+
+            StringTableEntry existing = englishTable.AddEntry("AppleCount", "{[COUNT]} existing smart string");
+            existing.IsSmart = true;
+            EditorUtility.SetDirty(englishTable);
+            EditorUtility.SetDirty(collection.SharedData);
+            AssetDatabase.SaveAssets();
+
+            MigrationResult result = MigrationEngine.Execute(model, options, dryRun.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+
+            StringTableEntry untouched = GetTable("UI", "en").GetEntry("AppleCount");
+            Assert.NotNull(untouched);
+            Assert.That(untouched.Value, Is.EqualTo("{[COUNT]} existing smart string"));
+            Assert.That(untouched.IsSmart, Is.True, "A preexisting Smart String must stay untouched when its plural entry is held for review.");
+
+            Assert.That(GetTable("UI", "fr").GetEntry("AppleCount").Value, Is.EqualTo("{[COUNT]} pommes"));
+            Assert.That(GetTable("UI", "en").GetEntry("Title").Value, Is.EqualTo("Title"));
+            Assert.That(GetTable("UI", "fr").GetEntry("Title").Value, Is.EqualTo("Titre"));
+            Assert.That(GetTable("UI", "ja").GetEntry("AppleCount"), Is.Null, "A missing plural entry must not be added.");
+
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            GameObject appleObject = FindChild(prefab.transform, "Root/Apple").gameObject;
+            Assert.That(appleObject.GetComponent<LocalizeStringEvent>(), Is.Null);
+            Assert.That(
+                GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(appleObject),
+                Is.EqualTo(1),
+                "The dependent I2 component must stay intact while its plural entry needs review.");
+
+            GameObject titleObject = FindChild(prefab.transform, "Root/Title").gameObject;
+            LocalizeStringEvent titleLocalizer = titleObject.GetComponent<LocalizeStringEvent>();
+            Assert.NotNull(titleLocalizer);
+            Assert.That(titleLocalizer.StringReference.TableEntryReference.Key, Is.EqualTo("Title"));
+            AssertPersistentStringListener(titleLocalizer, titleObject.GetComponent<Text>());
+            Assert.That(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(titleObject), Is.EqualTo(0));
         }
 
         [Test]
@@ -1297,6 +1401,30 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 "  m_Name:\n" +
                 "  m_EditorClassIdentifier:\n";
             File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
+        }
+
+        private string CreatePluralContractPrefab()
+        {
+            string path = _tempRoot + "/PluralContract.prefab";
+            GameObject root = new GameObject("Root");
+            try
+            {
+                CreateChild<Text>(root.transform, "Apple");
+                CreateChild<Text>(root.transform, "Title");
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+
+            InjectI2Components(path, new[]
+            {
+                new InjectionSpec("Apple", 9901, "UI/AppleCount", string.Empty, false),
+                new InjectionSpec("Title", 9902, "UI/Title", string.Empty, false)
+            });
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            return path;
         }
 
         private string CreateDuplicateSiblingPrefab()

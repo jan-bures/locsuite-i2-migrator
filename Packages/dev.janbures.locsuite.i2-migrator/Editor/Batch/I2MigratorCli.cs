@@ -237,6 +237,7 @@ namespace LocSuite.I2Migrator.Editor.Batch
                    " entriesSkipExisting=" + summary.EntriesSkipExisting +
                    " entriesUnchanged=" + summary.EntriesUnchanged +
                    " entriesSkipUnsupportedType=" + summary.EntriesSkipUnsupportedType +
+                   " entriesSkipManualReview=" + summary.EntriesSkipManualReview +
                    " componentsMigrate=" + summary.ComponentsMigrate +
                    " componentsAlreadyMigrated=" + summary.ComponentsAlreadyMigrated +
                    " componentsSkipManualReview=" + summary.ComponentsSkipManualReview +
