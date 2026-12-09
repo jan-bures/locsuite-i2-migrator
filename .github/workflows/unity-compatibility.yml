@@ -170,7 +170,7 @@ jobs:
           # need for a Dockerized Unity run. Conservative - nothing the
           # GameCI image or this workflow depends on is removed.
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /usr/share/dotnet /usr/local/share/powershell \
+            /usr/share/dotnet \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
           docker image prune -af >/dev/null 2>&1 || true
           df -h /
@@ -187,9 +187,15 @@ jobs:
           # the disposable project gets its own.
           cp -r TestProject/Assets/. "$PROJECT/Assets/"
 
-          # Rewrite the local package reference to an absolute path inside
-          # this checkout.
-          sed "s|file:../../Packages/dev.janbures.locsuite.i2-migrator|file:$GITHUB_WORKSPACE/Packages/dev.janbures.locsuite.i2-migrator|" \
+          # Vendor the package INSIDE the disposable project so the
+          # manifest file: reference resolves identically on the host and
+          # inside the GameCI/docker bind mount (file: paths are relative to
+          # the project's Packages/ folder).
+          mkdir -p "$PROJECT/Packages"
+          cp -r "Packages/dev.janbures.locsuite.i2-migrator" "$PROJECT/Packages/"
+          rm -rf "$PROJECT/Packages/dev.janbures.locsuite.i2-migrator/bin" \
+                 "$PROJECT/Packages/dev.janbures.locsuite.i2-migrator/obj" 2>/dev/null || true
+          sed -e 's|file:\.\./\.\./Packages/dev\.janbures\.locsuite\.i2-migrator|file:dev.janbures.locsuite.i2-migrator|' \
             TestProject/Packages/manifest.json > "$PROJECT/Packages/manifest.json"
 
           printf 'm_EditorVersion: %s\n' "$UNITY_VERSION" > "$PROJECT/ProjectSettings/ProjectVersion.txt"
@@ -209,7 +215,9 @@ jobs:
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
-          projectPath: ${{ env.CI_PROJECT_DIR }}
+          # Relative paths: GameCI resolves them inside the container's
+          # /github/workspace mount of this checkout.
+          projectPath: .ci-project
           unityVersion: ${{ matrix.version }}
           # Verified Docker Hub tags for the three core versions:
           #   unityci/editor:ubuntu-6000.0.85f2-base-4.0.0
@@ -220,7 +228,7 @@ jobs:
           # ships a different rolling tag. See docs/ci-compatibility.md.
           customImage: ${{ vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
           testMode: editmode
-          artifactsPath: ${{ env.CI_ARTIFACTS_DIR }}
+          artifactsPath: artifacts
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
         shell: bash
@@ -232,35 +240,51 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="${{ vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}"
-          # License activation inside a raw `docker run` depends on the
-          # unityci image entrypoint honoring UNITY_* env vars. This lane is
-          # best-effort and flagged for verification on the first hosted run
-          # (see docs/ci-compatibility.md). It never echoes secret values.
+          # License activation inside raw `docker run`: personal licenses get
+          # their .ulf written to the per-user Unity licenses dir; Pro seats
+          # are activated via -serial/-username/-password and ALWAYS returned
+          # via an EXIT trap so seats are never leaked on failure.
+          # Secret values are never echoed. UNVERIFIED on hosted runners -
+          # see docs/ci-compatibility.md.
           docker run --rm \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
               set -e
+              mkdir -p /project/smoke
+              if [ -n "${UNITY_LICENSE:-}" ]; then
+                mkdir -p /root/.local/share/unity3d/Unity
+                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              elif [ -n "${UNITY_SERIAL:-}" ]; then
+                unity-editor -batchmode -nographics \
+                  -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
+                  -quit -logFile /project/smoke/license-activate.log || true
+                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/smoke/license-return.log || true" EXIT
+              fi
               unity-editor -batchmode -nographics -quit \
                 -projectPath /project \
                 -executeMethod LocSuite.I2Migrator.Editor.Batch.I2MigratorCli.RunFromCommandLine \
                 --source Assets/I2LocSuite/synthetic_i2_export.csv \
                 --mode dry-run \
-                --report-dir Reports/CiSmoke \
-                -logFile /project/ci-cli-smoke.log'
-          test -f "$CI_PROJECT_DIR/ci-cli-smoke.log"
-          grep -F "[LocSuite.I2Migrator]" "$CI_PROJECT_DIR/ci-cli-smoke.log" | tail -40 || true
+                --report-dir smoke/Reports/CiSmoke \
+                -logFile /project/smoke/ci-cli-smoke.log'
+          test -f "$CI_PROJECT_DIR/smoke/ci-cli-smoke.log"
+          grep -F "[LocSuite.I2Migrator]" "$CI_PROJECT_DIR/smoke/ci-cli-smoke.log" | tail -40 || true
 
       - name: Evaluate EditMode XML + Unity log
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          # Prefer the GameCI artifacts dir (EditMode XML + Unity editor log).
+          # The CLI smoke lane writes under .ci-project/smoke/ - explicitly
+          # excluded so the evaluator can never mistake ci-cli-smoke.log for
+          # the EditMode log. Project dir is only a fallback.
           $roots = @($env:CI_ARTIFACTS_DIR, $env:CI_PROJECT_DIR)
           $xml = $null
           foreach ($root in $roots) {
             if (-not (Test-Path -LiteralPath $root)) { continue }
             $xml = Get-ChildItem -LiteralPath $root -Recurse -Filter *.xml -File -ErrorAction SilentlyContinue |
-              Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue) -match '<test-run' } |
+              Where-Object { $_.FullName -notmatch '[\\/]smoke[\\/]' -and (Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue) -match '<test-run' } |
               Select-Object -First 1
             if ($null -ne $xml) { break }
           }
@@ -268,6 +292,7 @@ jobs:
           foreach ($root in $roots) {
             if (-not (Test-Path -LiteralPath $root)) { continue }
             $log = Get-ChildItem -LiteralPath $root -Recurse -Include *.log,Editor.log -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -notmatch 'ci-cli-smoke|license-activate|license-return' -and $_.FullName -notmatch '[\\/]smoke[\\/]' } |
               Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($null -ne $log) { break }
           }
@@ -286,7 +311,7 @@ jobs:
             artifacts/
             .ci-project/**/*.log
             .ci-project/**/*.xml
-            .ci-project/Reports/
+            .ci-project/**/Reports/
           retention-days: 7
           if-no-files-found: warn
 
@@ -326,7 +351,7 @@ jobs:
           set -euo pipefail
           df -h /
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /usr/share/dotnet /usr/local/share/powershell \
+            /usr/share/dotnet \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
           docker image prune -af >/dev/null 2>&1 || true
           df -h /
@@ -338,7 +363,12 @@ jobs:
           PROJECT="$CI_PROJECT_DIR"
           mkdir -p "$PROJECT/Assets/I2LocSuite" "$PROJECT/Assets/Editor" "$PROJECT/Packages" "$PROJECT/ProjectSettings"
           cp -r TestProject/Assets/. "$PROJECT/Assets/"
-          sed "s|file:../../Packages/dev.janbures.locsuite.i2-migrator|file:$GITHUB_WORKSPACE/Packages/dev.janbures.locsuite.i2-migrator|" \
+          # Vendor the package inside the disposable project (same
+          # container-portable file: approach as the headless job).
+          cp -r "Packages/dev.janbures.locsuite.i2-migrator" "$PROJECT/Packages/"
+          rm -rf "$PROJECT/Packages/dev.janbures.locsuite.i2-migrator/bin" \
+                 "$PROJECT/Packages/dev.janbures.locsuite.i2-migrator/obj" 2>/dev/null || true
+          sed -e 's|file:\.\./\.\./Packages/dev\.janbures\.locsuite\.i2-migrator|file:dev.janbures.locsuite.i2-migrator|' \
             TestProject/Packages/manifest.json > "$PROJECT/Packages/manifest.json"
           printf 'm_EditorVersion: %s\n' "$UNITY_VERSION" > "$PROJECT/ProjectSettings/ProjectVersion.txt"
           cp Packages/dev.janbures.locsuite.i2-migrator/Tests/Editor/Fixtures/synthetic_i2_export.csv \
@@ -359,28 +389,51 @@ jobs:
 
           public static class LocSuiteCiScreenshot
           {
+              private static int _frames;
+              private static string _dir;
+              private static I2MigratorWindow _window;
+
               public static void Capture()
               {
-                  string dir = Path.Combine(Directory.GetCurrentDirectory(), "ci-screenshots");
-                  Directory.CreateDirectory(dir);
+                  _dir = Path.Combine(Directory.GetCurrentDirectory(), "ci-screenshots");
+                  Directory.CreateDirectory(_dir);
 
-                  I2MigratorWindow window = EditorWindow.GetWindow<I2MigratorWindow>("LocSuite I2 Migrator");
-                  window.minSize = new Vector2(1280f, 800f);
-                  window.position = new Rect(40f, 40f, 1280f, 800f);
-                  window.Show();
+                  _window = EditorWindow.GetWindow<I2MigratorWindow>("LocSuite I2 Migrator");
+                  _window.minSize = new Vector2(1280f, 800f);
+                  _window.position = new Rect(40f, 40f, 1280f, 800f);
+                  _window.Show();
 
-                  // Let the window finish its first layout/repaint pass.
-                  EditorApplication.QueuePlayerLoopUpdate();
-                  System.Threading.Thread.Sleep(3000);
+                  // Drive captures from EditorApplication.update so the main
+                  // thread/repaint loop keeps running (no Thread.Sleep).
+                  EditorApplication.update += Tick;
+              }
 
-                  string unityCapture = Path.Combine(dir, "i2-migrator-unity.png");
-                  ScreenCapture.CaptureScreenshot(unityCapture);
+              private static void Tick()
+              {
+                  _frames++;
+                  if (_frames == 20)
+                  {
+                      // Let the window finish layout/repaint, then capture.
+                      ScreenCapture.CaptureScreenshot(Path.Combine(_dir, "i2-migrator-unity.png"));
+                      CaptureX11();
+                  }
+                  else if (_frames > 20)
+                  {
+                      _window.Repaint();
+                  }
 
+                  if (_frames < 30) { return; }
+                  EditorApplication.update -= Tick;
+                  EditorApplication.Exit(0);
+              }
+
+              private static void CaptureX11()
+              {
                   foreach (string tool in new[] { "scrot", "import" })
                   {
                       try
                       {
-                          string outPath = Path.Combine(dir, "i2-migrator-x11.png");
+                          string outPath = Path.Combine(_dir, "i2-migrator-x11.png");
                           ProcessStartInfo psi = tool == "scrot"
                               ? new ProcessStartInfo(tool, "-o \"" + outPath + "\"")
                               : new ProcessStartInfo(tool, "-window root \"" + outPath + "\"");
@@ -393,8 +446,6 @@ jobs:
                       }
                       catch { /* tool not present in image - expected on some tags */ }
                   }
-
-                  EditorApplication.Exit(0);
               }
           }
           CS
@@ -413,11 +464,23 @@ jobs:
           # No `matrix` context exists in this job - pin the verified
           # 6000.0.85f2 image tag directly.
           IMAGE="unityci/editor:ubuntu-6000.0.85f2-base-${{ vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0' }}"
+          # Same license handling as the headless CLI smoke: .ulf file for
+          # personal licenses; -serial activation + EXIT-trap seat return
+          # for Pro. Secret values are never echoed.
           docker run --rm \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
               set -e
+              if [ -n "${UNITY_LICENSE:-}" ]; then
+                mkdir -p /root/.local/share/unity3d/Unity
+                printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              elif [ -n "${UNITY_SERIAL:-}" ]; then
+                unity-editor -batchmode -nographics \
+                  -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" \
+                  -quit -logFile /project/license-activate.log || true
+                trap "unity-editor -batchmode -nographics -returnlicense -username \"\$UNITY_EMAIL\" -password \"\$UNITY_PASSWORD\" -quit -logFile /project/license-return.log || true" EXIT
+              fi
               xvfb-run -a -s "-screen 0 1280x800x24" \
                 unity-editor \
                 -projectPath /project \

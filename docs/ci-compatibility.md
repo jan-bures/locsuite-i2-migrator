@@ -109,30 +109,61 @@ floor and narrower than "everything".
 
 1. Build disposable project at `$GITHUB_WORKSPACE/.ci-project` (inside
    `RUNNER_TEMP`-adjacent workspace, **outside** `TestProject/`): copies
-   `TestProject/Assets`, rewrites `Packages/manifest.json` `file:` dep to the
-   absolute checkout path, writes its own `ProjectVersion.txt` with the
-   matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
+   `TestProject/Assets`, **vendors the package into
+   `.ci-project/Packages/dev.janbures.locsuite.i2-migrator`** and rewrites
+   `Packages/manifest.json` to `"file:dev.janbures.locsuite.i2-migrator"`
+   (`file:` paths resolve relative to the project's `Packages/` folder, so
+   this is container-portable — no host `$GITHUB_WORKSPACE` paths inside
+   the GameCI/docker bind mount), writes its own `ProjectVersion.txt` with
+   the matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
    is never modified.
-2. `game-ci/unity-test-runner@v4`, `testMode: editmode`.
-3. CLI smoke: raw `docker run` of the same image executing
-   `I2MigratorCli.RunFromCommandLine` (`--mode dry-run --report-dir
-   Reports/CiSmoke`) against the synthetic clean-room CSV fixture copied to
-   `Assets/I2LocSuite/`.
+2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, relative
+   `projectPath: .ci-project` / `artifactsPath: artifacts`.
+3. CLI smoke: raw `docker run -v $CI_PROJECT_DIR:/project` of the same
+   image executing `I2MigratorCli.RunFromCommandLine` (`--mode dry-run
+   --report-dir smoke/Reports/CiSmoke`) against the synthetic clean-room
+   CSV fixture. Logs live under `.ci-project/smoke/` so they can never be
+   confused with EditMode results.
 4. `run-unity-tests.ps1 -EvaluateOnly` over the produced NUnit XML + editor
-   log (same gate as local runs).
+   log (same gate as local runs). The evaluator prefers the GameCI
+   `artifacts/` dir and explicitly excludes `smoke/` paths and the
+   `ci-cli-smoke`/`license-*` logs, so the CLI smoke log can never be
+   evaluated as the EditMode log.
 5. `actions/upload-artifact@v4` (`retention-days: 7`, `if: always()`).
+
+#### License activation inside raw `docker run` (CLI smoke + screenshots)
+
+`unity-editor` does not auto-activate from `UNITY_*` env vars alone. Both
+raw-docker lanes therefore:
+
+- **Personal (`UNITY_LICENSE`):** write the secret verbatim (never echoed)
+  to `/root/.local/share/unity3d/Unity/Unity_lic.ulf` inside the container.
+- **Pro (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`):** run a
+  `-batchmode -nographics -serial/-username/-password -quit` activation
+  pass, then register an `EXIT` trap that ALWAYS runs
+  `-returnlicense -username/-password -quit` — license seats are returned
+  even when the test/screenshot step fails. Seat leaks are not acceptable
+  on shared CI minutes.
+
+This is **unverified on hosted runners** (first `smoke-6.0` dispatch will
+confirm); the GameCI test-runner step itself handles activation through
+its own entrypoint and is unaffected.
 
 #### `unity-6-0-ui-screenshots` job — experimental, opt-in only
 
 - Runs **only** on `workflow_dispatch` with `include_screenshots: true`,
   pinned to `6000.0.85f2`, `ubuntu-latest`, `xvfb-run -a -s "-screen 0
   1280x800x24"`.
-- Builds a second disposable project and drops a temporary
-  `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside the disposable
-  project** (never committed). It opens `I2MigratorWindow` via
-  `EditorWindow.GetWindow`, forces a 1280×800 layout, and attempts captures
-  via `ScreenCapture.CaptureScreenshot` plus an X11 root grab
-  (`scrot`/`import`) if the image ships them.
+- Builds a second disposable project (same vendored-package approach) and
+  drops a temporary `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside
+  the disposable project** (never committed). `Capture()` opens
+  `I2MigratorWindow` via `EditorWindow.GetWindow`, forces a 1280×800
+  layout, then registers an `EditorApplication.update` callback that counts
+  ~20 repaint frames (`window.Repaint()` each tick — **no
+  `Thread.Sleep`**, which would block Unity's main thread before any
+  UI Toolkit frame draws), fires `ScreenCapture.CaptureScreenshot` + an
+  X11 root grab (`scrot`/`import`) if the image ships them, unsubscribes
+  itself, and exits after ~30 frames.
 - Uploads PNGs + Unity log (`retention-days: 7`). **No pixel diffing, no
   gating** — screenshots are for human review.
 
