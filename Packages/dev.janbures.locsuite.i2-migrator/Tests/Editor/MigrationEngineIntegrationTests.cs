@@ -1152,6 +1152,153 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 item.Severity == ManualReviewSeverity.Warning), Is.True);
         }
 
+        [Test]
+        public void Execute_RefusesComponentWhoseTermChangedOnDiskAfterPreview()
+        {
+            MigrationOptions options = CreateOptions();
+            options.RemoveI2ComponentsAfterMigration = true;
+
+            MigrationResult dry = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath },
+                null);
+            Assert.That(dry.Succeeded, Is.True, string.Join("\n", dry.Errors));
+            PlannedComponentAction titleAction = dry.Plan.Components.Single(component =>
+                component.AssetPath == _prefabPath &&
+                component.PrimaryTerm == "UI/Menu/Title" &&
+                component.TargetLocalizerType == LocalizerComponentKind.LocalizeStringEvent);
+            Assert.That(titleAction.Action, Is.EqualTo(ComponentActionKind.Migrate));
+
+            string prefabFullPath = FullPath(_prefabPath);
+            string editedYaml = File.ReadAllText(prefabFullPath)
+                .Replace("mTerm: UI/Menu/Title", "mTerm: UI/Menu/Renamed");
+            File.WriteAllText(prefabFullPath, editedYaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(_prefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            string afterYaml = File.ReadAllText(prefabFullPath);
+            Assert.That(afterYaml.Contains("--- !u!114 &9101"), Is.True,
+                "A term edit after the preview must keep the I2 component in place.");
+            Assert.That(result.ManualReviewItems.Any(item =>
+                item.Category == ManualReviewCategory.MissingComponentTarget &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.Details.Contains("expected 'UI/Menu/Title', found 'UI/Menu/Renamed'")), Is.True,
+                "A term edit after the preview must produce one action-required review item.");
+
+            GameObject contents = PrefabUtility.LoadPrefabContents(_prefabPath);
+            try
+            {
+                Transform title = FindChild(contents.transform, "Root/Title");
+                Assert.That(title.GetComponent<LocalizeStringEvent>(), Is.Null,
+                    "No localizer may be wired when the I2 term changed after the preview.");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+        }
+
+        [Test]
+        public void Execute_ReportOutputDirectoryPointsAtFile_FailsBeforeWritingAssets()
+        {
+            Directory.CreateDirectory(_reportDirectory);
+            string blockingFile = Path.Combine(_reportDirectory, "blocker.txt");
+            File.WriteAllText(blockingFile, "not a directory");
+
+            MigrationOptions options = CreateOptions();
+            options.ReportOutputDirectory = blockingFile;
+
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, null);
+            Assert.That(dry.Succeeded, Is.True, string.Join("\n", dry.Errors));
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+
+            Assert.That(result.Succeeded, Is.False);
+            Assert.That(result.Errors.Any(error => error.Contains("existing file")), Is.True,
+                string.Join("\n", result.Errors));
+            Assert.That(result.CreatedLocaleAssets, Is.Empty);
+            Assert.That(result.CreatedTableAssets, Is.Empty);
+            Assert.That(Directory.Exists(FullPath(options.OutputDirectory)), Is.False,
+                "The report-path preflight must run before any locale or table asset is created.");
+        }
+
+        [Test]
+        public void ScanAssets_RejectsAssetSearchRootOutsideAssets()
+        {
+            string outsideName = "LocSuiteOutside_" + Guid.NewGuid().ToString("N");
+            string outsideRoot = Path.Combine(Directory.GetCurrentDirectory(), outsideName);
+            Directory.CreateDirectory(outsideRoot);
+            File.WriteAllText(Path.Combine(outsideRoot, "Outside.prefab"), "not a real prefab");
+
+            try
+            {
+                string rejectedRoot = "Assets/../" + outsideName;
+                MigrationOptions options = CreateOptions();
+                options.AssetSearchRoots = new List<string> { rejectedRoot };
+
+                ScenePrefabScanResult rejected = ScenePrefabScanner.ScanAssets(options);
+
+                Assert.That(rejected.Components, Is.Empty);
+                Assert.That(rejected.ManualReviewItems.Any(item =>
+                    item.Category == ManualReviewCategory.InvalidConfiguration &&
+                    item.Severity == ManualReviewSeverity.ActionRequired &&
+                    item.OriginalValue == rejectedRoot), Is.True);
+
+                options.AssetSearchRoots = new List<string> { _tempRoot };
+                ScenePrefabScanResult valid = ScenePrefabScanner.ScanAssets(options);
+                Assert.That(valid.ManualReviewItems.Any(item =>
+                    item.Category == ManualReviewCategory.InvalidConfiguration), Is.False);
+            }
+            finally
+            {
+                if (Directory.Exists(outsideRoot))
+                {
+                    Directory.Delete(outsideRoot, true);
+                }
+            }
+        }
+
+        [Test]
+        public void RunDryRun_MultiSourceAttributesPluralReviewToSecondSource()
+        {
+            string sourceDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "LocSuiteMultiSource_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(sourceDirectory);
+            string firstSource = Path.Combine(sourceDirectory, "first.csv");
+            string secondSource = Path.Combine(sourceDirectory, "second.csv");
+            File.WriteAllText(firstSource, "Key,English [en]\nDialogue/AppleCount,\n");
+            File.WriteAllText(
+                secondSource,
+                "Key,English [en]\nDialogue/AppleCount,{[COUNT]} [i2p_One] apple [i2p_Other] apples\n");
+
+            try
+            {
+                MigrationOptions options = CreateOptions();
+                options.ScanScenesAndPrefabs = false;
+                options.ScanCSharpScripts = false;
+                options.ReportOutputDirectory = string.Empty;
+
+                MigrationResult dry = MigrationEngine.RunDryRun(new[] { firstSource, secondSource }, options);
+
+                Assert.That(dry.Succeeded, Is.True, string.Join("\n", dry.Errors));
+                ManualReviewItem pluralReview = dry.Plan.ManualReviewItems.Single(item =>
+                    item.Category == ManualReviewCategory.PluralRule &&
+                    item.TermKey == "Dialogue/AppleCount");
+                Assert.That(pluralReview.SourcePath, Is.EqualTo(secondSource));
+            }
+            finally
+            {
+                if (Directory.Exists(sourceDirectory))
+                {
+                    Directory.Delete(sourceDirectory, true);
+                }
+            }
+        }
+
         private MigrationOptions CreateOptions()
         {
             return new MigrationOptions

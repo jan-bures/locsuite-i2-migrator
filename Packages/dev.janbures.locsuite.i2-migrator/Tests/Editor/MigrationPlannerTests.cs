@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
+using LocSuite.I2Migrator.Editor.Parsing;
 using NUnit.Framework;
 
 namespace LocSuite.I2Migrator.Editor.Tests
@@ -1194,6 +1195,117 @@ namespace LocSuite.I2Migrator.Editor.Tests
             MigrationOptions overridesB = new MigrationOptions();
             overridesB.LocaleCodeOverrides = new Dictionary<string, string> { { "ZH-cn", "zh-Hans" } };
             Assert.That(MigrationPlanner.AreOptionsEquivalent(overridesA, overridesB), Is.True);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void BuildPlan_LocaleCollisionKeepsPluralHoldInBothColumnOrders(
+            bool pluralColumnFirst,
+            bool convertParameters)
+        {
+            const string plural = "{[COUNT]} [i2p_One] apple [i2p_Other] apples";
+            const string plain = "{[COUNT]} apples";
+
+            List<I2LanguageEntry> languages = pluralColumnFirst
+                ? new List<I2LanguageEntry> { Language("English (UK)", "en-GB"), Language("English (US)", "en-US") }
+                : new List<I2LanguageEntry> { Language("English (US)", "en-US"), Language("English (UK)", "en-GB") };
+
+            List<string> translations = pluralColumnFirst
+                ? new List<string> { plural, plain }
+                : new List<string> { plain, plural };
+
+            I2SourceModel model = Model(
+                languages,
+                new List<I2TermEntry>
+                {
+                    Term("UI/AppleCount", I2TermType.Text, translations.ToArray())
+                });
+
+            MigrationOptions options = new MigrationOptions
+            {
+                ConvertParametersToSmartStrings = convertParameters,
+                PreserveExistingEntriesOnRerun = false
+            };
+            options.LocaleCodeOverrides = new Dictionary<string, string>
+            {
+                { "en-US", "en" },
+                { "en-GB", "en" }
+            };
+
+            List<PlannedComponentAction> components = new List<PlannedComponentAction>
+            {
+                Component("Root/Panel/Apple", "UI/AppleCount", TargetComponentKind.TmpText)
+            };
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(model, options, new FakeSnapshot(), components);
+
+            Assert.That(plan.Entries.Count, Is.EqualTo(1));
+            PlannedEntryAction entry = plan.Entries[0];
+            Assert.That(entry.LocaleCode, Is.EqualTo("en"));
+            Assert.That(entry.Action, Is.EqualTo(EntryActionKind.SkipManualReview));
+            Assert.That(entry.OriginalValue, Is.EqualTo(plural));
+            Assert.That(entry.ConvertedValue, Is.EqualTo(plural));
+            Assert.That(entry.IsSmart, Is.False);
+            Assert.That(plan.Summary.EntriesSkipManualReview, Is.EqualTo(1));
+            Assert.That(plan.Summary.EntriesAdd, Is.EqualTo(0));
+            Assert.That(plan.Summary.EntriesUpdate, Is.EqualTo(0));
+
+            Assert.That(plan.ManualReviewItems.Exists(item =>
+                item.Category == ManualReviewCategory.PluralRule &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.LocaleCode == "en"), Is.True);
+            Assert.That(plan.ManualReviewItems.Exists(item =>
+                item.Category == ManualReviewCategory.DuplicateTerm &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.LocaleCode == "en"), Is.True);
+
+            PlannedComponentAction apple = plan.Components.Single();
+            Assert.That(apple.Action, Is.EqualTo(ComponentActionKind.SkipManualReview));
+            Assert.That(apple.Notes, Does.Contain("manual plural review"));
+        }
+
+        [Test]
+        public void BuildPlan_MultiSourcePluralReviewAttributesSecondSourcePath()
+        {
+            I2SourceModel first = I2CsvParser.ParseCsv(
+                "Key,English [en]\nUI/AppleCount,\n",
+                "first.csv");
+            I2SourceModel second = I2CsvParser.ParseCsv(
+                "Key,English [en]\nUI/AppleCount,{[COUNT]} [i2p_One] apple [i2p_Other] apples\n",
+                "second.csv");
+
+            second.Terms[0].TranslationSourcePaths = new List<string> { "second.csv" };
+            first.MergeFrom(second);
+
+            Assert.That(first.Terms[0].Translations[0], Is.EqualTo("{[COUNT]} [i2p_One] apple [i2p_Other] apples"));
+            Assert.That(first.Terms[0].TranslationSourcePaths[0], Is.EqualTo("second.csv"));
+
+            MigrationPlan plan = MigrationPlanner.BuildPlan(first, new MigrationOptions());
+
+            ManualReviewItem pluralReview = plan.ManualReviewItems.Single(item =>
+                item.Category == ManualReviewCategory.PluralRule);
+            Assert.That(pluralReview.SourcePath, Is.EqualTo("second.csv"));
+            Assert.That(pluralReview.LocaleCode, Is.EqualTo("en"));
+        }
+
+        [Test]
+        public void MergeFrom_PreservesFirstSourceProvenanceForNonEmptySlots()
+        {
+            I2SourceModel first = I2CsvParser.ParseCsv(
+                "Key,English [en]\nUI/Title,Title\n",
+                "first.csv");
+            I2SourceModel second = I2CsvParser.ParseCsv(
+                "Key,English [en]\nUI/Title,Second title\n",
+                "second.csv");
+
+            first.Terms[0].TranslationSourcePaths = new List<string> { "first.csv" };
+            second.Terms[0].TranslationSourcePaths = new List<string> { "second.csv" };
+            first.MergeFrom(second);
+
+            Assert.That(first.Terms[0].Translations[0], Is.EqualTo("Title"));
+            Assert.That(first.Terms[0].TranslationSourcePaths[0], Is.EqualTo("first.csv"));
         }
 
         [Test]

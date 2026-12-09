@@ -84,12 +84,15 @@ namespace LocSuite.I2Migrator.Editor.Execution
                         List<I2SourceModel> models = I2YamlSourceParser.ParseAllFromFile(sourcePath);
                         for (int modelIndex = 0; modelIndex < models.Count; modelIndex++)
                         {
+                            StampTranslationSourcePaths(models[modelIndex]);
                             merged.MergeFrom(models[modelIndex]);
                         }
                     }
                     else
                     {
-                        merged.MergeFrom(I2CsvParser.ParseFromFile(sourcePath));
+                        I2SourceModel parsedModel = I2CsvParser.ParseFromFile(sourcePath);
+                        StampTranslationSourcePaths(parsedModel);
+                        merged.MergeFrom(parsedModel);
                     }
                 }
                 catch (Exception ex)
@@ -108,6 +111,48 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             return merged;
+        }
+
+        private static void StampTranslationSourcePaths(I2SourceModel model)
+        {
+            if (model == null || model.Terms == null)
+            {
+                return;
+            }
+
+            string sourcePath = model.SourcePath ?? string.Empty;
+            if (sourcePath.Length == 0)
+            {
+                return;
+            }
+
+            for (int termIndex = 0; termIndex < model.Terms.Count; termIndex++)
+            {
+                I2TermEntry term = model.Terms[termIndex];
+                if (term == null)
+                {
+                    continue;
+                }
+
+                if (term.TranslationSourcePaths == null)
+                {
+                    term.TranslationSourcePaths = new List<string>();
+                }
+
+                int slotCount = term.Translations != null ? term.Translations.Count : 0;
+                while (term.TranslationSourcePaths.Count < slotCount)
+                {
+                    term.TranslationSourcePaths.Add(string.Empty);
+                }
+
+                for (int slotIndex = 0; slotIndex < slotCount; slotIndex++)
+                {
+                    if (!string.IsNullOrEmpty(term.Translations[slotIndex]))
+                    {
+                        term.TranslationSourcePaths[slotIndex] = sourcePath;
+                    }
+                }
+            }
         }
 
         public static MigrationResult RunDryRun(
@@ -221,6 +266,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return result;
             }
 
+            string reportOutputError = ValidateReportOutputDirectory(effectiveOptions.ReportOutputDirectory);
+            if (reportOutputError != null)
+            {
+                result.Errors.Add(reportOutputError);
+                return result;
+            }
+
             try
             {
                 List<ManualReviewItem> runtimeReviewItems = new List<ManualReviewItem>();
@@ -314,6 +366,47 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     Errors = { ex.GetType().Name + ": " + ex.Message }
                 };
             }
+        }
+
+        private static string ValidateReportOutputDirectory(string reportOutputDirectory)
+        {
+            if (string.IsNullOrEmpty(reportOutputDirectory))
+            {
+                return null;
+            }
+
+            string directory;
+            try
+            {
+                directory = Path.GetFullPath(reportOutputDirectory);
+            }
+            catch (Exception ex)
+            {
+                return "The report output directory is not a valid path: '" + reportOutputDirectory +
+                       "' (" + ex.Message + "). Choose a writable directory before applying the migration.";
+            }
+
+            if (File.Exists(directory))
+            {
+                return "The report output directory points at an existing file: '" + directory +
+                       "'. Choose a directory path before applying the migration.";
+            }
+
+            string jsonPath = Path.Combine(directory, ReportExporter.JsonReportFileName);
+            if (Directory.Exists(jsonPath))
+            {
+                return "The JSON report path is an existing directory: '" + jsonPath +
+                       "'. Choose another report output directory before applying the migration.";
+            }
+
+            string markdownPath = Path.Combine(directory, ReportExporter.MarkdownReportFileName);
+            if (Directory.Exists(markdownPath))
+            {
+                return "The Markdown report path is an existing directory: '" + markdownPath +
+                       "'. Choose another report output directory before applying the migration.";
+            }
+
+            return null;
         }
 
         private static bool PlanTouchesScenes(MigrationPlan plan)
