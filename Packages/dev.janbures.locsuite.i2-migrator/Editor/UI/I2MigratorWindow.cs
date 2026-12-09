@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
 using UnityEditor;
+using UnityEditor.Localization;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -120,7 +121,8 @@ namespace LocSuite.I2Migrator.Editor.UI
         private MigrationResult _activeResult;
         private MigrationPlan _activePlan;
         private List<string> _lastPreviewSources = new List<string>();
-        private List<SourceFingerprint> _lastPreviewSourceFingerprints = new List<SourceFingerprint>();
+        private List<WorkspaceFingerprint> _lastPreviewWorkspaceFingerprints = new List<WorkspaceFingerprint>();
+        private string _previewFreshnessFailureReason = string.Empty;
         private int _activeStepIndex;
         private string _sourceInputError = string.Empty;
         private string _outputPickerError = string.Empty;
@@ -319,12 +321,13 @@ namespace LocSuite.I2Migrator.Editor.UI
         /// </summary>
         public bool IsPreviewCurrent()
         {
+            _previewFreshnessFailureReason = string.Empty;
             if (_lastDryRunResult == null ||
                 !_lastDryRunResult.Succeeded ||
                 _lastDryRunResult.Plan == null ||
-                _lastPreviewSources.Count != _sourcePaths.Count ||
-                _lastPreviewSourceFingerprints.Count != _sourcePaths.Count)
+                _lastPreviewSources.Count != _sourcePaths.Count)
             {
+                _previewFreshnessFailureReason = "No successful dry-run preview has been reviewed yet.";
                 return false;
             }
 
@@ -332,17 +335,26 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 if (!string.Equals(_lastPreviewSources[i], _sourcePaths[i], StringComparison.Ordinal))
                 {
+                    _previewFreshnessFailureReason = "The ordered I2 source list changed after the preview.";
                     return false;
                 }
             }
 
-            List<SourceFingerprint> currentFingerprints = CaptureSourceFingerprints(_sourcePaths);
-            if (!FingerprintsMatch(_lastPreviewSourceFingerprints, currentFingerprints))
+            if (!MigrationPlanner.AreOptionsEquivalent(_lastDryRunResult.Plan.OptionsSnapshot, BuildCurrentOptions()))
             {
+                _previewFreshnessFailureReason = "A plan-affecting option changed after the preview.";
                 return false;
             }
 
-            return MigrationPlanner.AreOptionsEquivalent(_lastDryRunResult.Plan.OptionsSnapshot, BuildCurrentOptions());
+            List<WorkspaceFingerprint> currentFingerprints = CaptureWorkspaceFingerprintsWithOrderedSources(_lastDryRunResult.Plan, BuildCurrentOptions());
+            string workspaceMismatch;
+            if (!WorkspaceFingerprintsMatch(_lastPreviewWorkspaceFingerprints, currentFingerprints, out workspaceMismatch))
+            {
+                _previewFreshnessFailureReason = workspaceMismatch;
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>Runs the strictly read-only dry-run preview and stores its exact source order and content hashes.</summary>
@@ -381,9 +393,9 @@ namespace LocSuite.I2Migrator.Editor.UI
             _lastPreviewSources = result.Succeeded
                 ? new List<string>(_sourcePaths)
                 : new List<string>();
-            _lastPreviewSourceFingerprints = result.Succeeded
-                ? CaptureSourceFingerprints(_sourcePaths)
-                : new List<SourceFingerprint>();
+            _lastPreviewWorkspaceFingerprints = result.Succeeded
+                ? CaptureWorkspaceFingerprintsWithOrderedSources(result.Plan, result.Plan.OptionsSnapshot)
+                : new List<WorkspaceFingerprint>();
 
             UpdatePreviewPanel(result);
             UpdateReportPanel(result);
@@ -657,6 +669,7 @@ namespace LocSuite.I2Migrator.Editor.UI
                         name = "remove-i2-warning"
                     };
                     _removeI2Warning.AddToClassList("locsuite-warning-text");
+                    _removeI2Warning.AddToClassList("locsuite-warning-note");
                     _removeI2Warning.style.marginTop = 3f;
                     _removeI2Warning.style.marginLeft = 0f;
                     content.Add(_removeI2Warning);
@@ -1125,6 +1138,19 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return false;
             }
 
+            if (projectAssetsOnly)
+            {
+                string canonicalProjectPath;
+                if (IsCanonicalProjectAssetsPath(selectedPath, out canonicalProjectPath))
+                {
+                    normalizedPath = canonicalProjectPath;
+                    return true;
+                }
+
+                errorMessage = fieldDescription + " must stay inside this project's Assets folder. The existing text was kept.";
+                return false;
+            }
+
             string fullPath;
             try
             {
@@ -1141,12 +1167,6 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 normalizedPath = projectRelative;
                 return true;
-            }
-
-            if (projectAssetsOnly)
-            {
-                errorMessage = fieldDescription + " must stay inside this project's Assets folder. The existing text was kept.";
-                return false;
             }
 
             normalizedPath = fullPath.Replace('\\', '/');
@@ -1333,9 +1353,10 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return "Unity output folder is required.";
             }
 
-            if (!IsProjectAssetsPath(value))
+            string canonicalOutputPath;
+            if (!IsCanonicalProjectAssetsPath(value, out canonicalOutputPath))
             {
-                return "Unity output folder must be a project path inside Assets/.";
+                return "Unity output folder must be a canonical project path inside Assets/.";
             }
 
             if (ContainsInvalidPathCharacters(value))
@@ -1359,20 +1380,21 @@ namespace LocSuite.I2Migrator.Editor.UI
                 return "Report folder contains invalid path characters.";
             }
 
+            string resolvedPath;
             try
             {
-                if (Path.IsPathRooted(value))
-                {
-                    Path.GetFullPath(value);
-                }
-                else
-                {
-                    Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), value.Replace('/', Path.DirectorySeparatorChar)));
-                }
+                resolvedPath = Path.IsPathRooted(value)
+                    ? Path.GetFullPath(value)
+                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), value.Replace('/', Path.DirectorySeparatorChar)));
             }
             catch (Exception ex)
             {
                 return "Report folder is not a valid path: " + ex.Message;
+            }
+
+            if (File.Exists(resolvedPath))
+            {
+                return "Report folder points to an existing file. Choose a folder.";
             }
 
             return string.Empty;
@@ -1410,9 +1432,10 @@ namespace LocSuite.I2Migrator.Editor.UI
             for (int i = 0; i < roots.Count; i++)
             {
                 string root = roots[i];
-                if (!IsProjectAssetsPath(root))
+                string canonicalRoot;
+                if (!IsCanonicalProjectAssetsPath(root, out canonicalRoot))
                 {
-                    return "Asset search roots must be comma-separated project folders inside Assets/. Invalid root: " + root;
+                    return "Asset search roots must be comma-separated canonical project folders inside Assets/. Invalid root: " + root;
                 }
 
                 if (ContainsInvalidPathCharacters(root))
@@ -1466,16 +1489,42 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
         }
 
-        private static bool IsProjectAssetsPath(string path)
+        private static bool IsCanonicalProjectAssetsPath(string normalizedRelativeOrFullPath, out string projectRelativePath)
         {
-            if (string.IsNullOrEmpty(path) || Path.IsPathRooted(path) || path.IndexOf(':') >= 0)
+            projectRelativePath = null;
+            if (string.IsNullOrEmpty(normalizedRelativeOrFullPath))
             {
                 return false;
             }
 
-            string normalized = path.Trim().Replace('\\', '/').TrimEnd('/');
-            return string.Equals(normalized, "Assets", StringComparison.Ordinal) ||
-                   normalized.StartsWith("Assets/", StringComparison.Ordinal);
+            string input = normalizedRelativeOrFullPath.Trim();
+            if (input.Length == 0)
+            {
+                return false;
+            }
+
+            string slashSeparated = input.Replace('\\', '/');
+            string[] segments = slashSeparated.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                if (string.Equals(segments[i], "..", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                string fullPath = Path.IsPathRooted(input)
+                    ? Path.GetFullPath(input)
+                    : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), input.Replace('/', Path.DirectorySeparatorChar)));
+                return TryGetProjectAssetRelativePath(fullPath, out projectRelativePath);
+            }
+            catch (Exception)
+            {
+                projectRelativePath = null;
+                return false;
+            }
         }
 
         private static bool ContainsInvalidPathCharacters(string path)
@@ -1948,7 +1997,7 @@ namespace LocSuite.I2Migrator.Editor.UI
 
             if (_previewFreshnessBadge != null)
             {
-                _previewFreshnessBadge.text = current ? "Preview Ready" : "Stale — Re-run Dry-Run Preview";
+                _previewFreshnessBadge.text = current ? "Preview ready" : "Stale — Re-run dry-run preview";
                 _previewFreshnessBadge.EnableInClassList(ReadyBadgeClass, current);
                 _previewFreshnessBadge.EnableInClassList(StaleBadgeClass, !current);
             }
@@ -1969,7 +2018,9 @@ namespace LocSuite.I2Migrator.Editor.UI
                 }
                 else if (_lastDryRunResult != null)
                 {
-                    _previewFreshnessDetails.text = "A source or plan-affecting option changed after the preview.";
+                    _previewFreshnessDetails.text = string.IsNullOrEmpty(_previewFreshnessFailureReason)
+                        ? "A source, scanned scene or prefab, destination asset, or plan-affecting option changed after the preview."
+                        : _previewFreshnessFailureReason;
                 }
                 else
                 {
@@ -2346,15 +2397,16 @@ namespace LocSuite.I2Migrator.Editor.UI
             builder.Append(result.DryRun ? "Dry-run" : "Migration");
             builder.Append(result.Succeeded ? " completed without errors." : " did not complete cleanly.");
             builder.Append('\n');
-            builder.Append("Created locale assets: ").Append(result.CreatedLocaleAssets.Count.ToString(CultureInfo.InvariantCulture));
+            builder.Append("Applied changes:\n");
+            builder.Append("  Created locale assets: ").Append(result.CreatedLocaleAssets.Count.ToString(CultureInfo.InvariantCulture));
             builder.Append("   Created table assets: ").Append(result.CreatedTableAssets.Count.ToString(CultureInfo.InvariantCulture));
             builder.Append('\n');
-            builder.Append("Mutated existing assets: ").Append(result.MutatedAssetPaths.Count.ToString(CultureInfo.InvariantCulture));
+            builder.Append("  Mutated existing assets: ").Append(result.MutatedAssetPaths.Count.ToString(CultureInfo.InvariantCulture));
             builder.Append("   Modified entries: ").Append(result.ModifiedEntries.ToString(CultureInfo.InvariantCulture));
             builder.Append("   Modified components: ").Append(result.ModifiedComponents.ToString(CultureInfo.InvariantCulture));
             if (result.Plan != null)
             {
-                builder.Append('\n').Append(BuildSummaryText(result.Plan.Summary));
+                builder.Append('\n').Append("Reviewed plan counts:\n").Append(BuildSummaryText(result.Plan.Summary));
             }
 
             return builder.ToString();
@@ -2374,7 +2426,7 @@ namespace LocSuite.I2Migrator.Editor.UI
                 PlannedLocaleAction locale = plan.Locales[i];
                 builder.Append("  ").Append(locale.Action).Append("  ")
                     .Append(DisplayValue(locale.SourceName)).Append(" [").Append(DisplayValue(locale.SourceCode)).Append("]")
-                    .Append(" -> ").Append(DisplayValue(locale.ResolvedLocaleCode)).Append('\n');
+                    .Append(" to ").Append(DisplayValue(locale.ResolvedLocaleCode)).Append('\n');
             }
 
             builder.Append("\nTABLES\n");
@@ -2570,37 +2622,236 @@ namespace LocSuite.I2Migrator.Editor.UI
             return string.IsNullOrEmpty(path) ? "(not written)" : path;
         }
 
-        private static List<SourceFingerprint> CaptureSourceFingerprints(IReadOnlyList<string> sourcePaths)
+        private List<WorkspaceFingerprint> CaptureWorkspaceFingerprintsWithOrderedSources(MigrationPlan plan, MigrationOptions options)
         {
-            List<SourceFingerprint> list = new List<SourceFingerprint>();
-            if (sourcePaths == null)
+            List<WorkspaceFingerprint> fingerprints = CaptureWorkspaceFingerprints(plan, options);
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < fingerprints.Count; i++)
             {
-                return list;
+                seen.Add(BuildFingerprintKey(fingerprints[i]));
             }
 
-            for (int i = 0; i < sourcePaths.Count; i++)
+            for (int i = 0; i < _sourcePaths.Count; i++)
             {
-                list.Add(CaptureSourceFingerprint(sourcePaths[i]));
+                AddWorkspaceFingerprint(fingerprints, seen, _sourcePaths[i], WorkspaceFingerprintKind.Source);
             }
 
-            return list;
+            SortWorkspaceFingerprints(fingerprints);
+            return fingerprints;
         }
 
-        private static SourceFingerprint CaptureSourceFingerprint(string sourcePath)
+        private static List<WorkspaceFingerprint> CaptureWorkspaceFingerprints(MigrationPlan plan, MigrationOptions options)
         {
-            SourceFingerprint fingerprint = new SourceFingerprint
+            List<WorkspaceFingerprint> fingerprints = new List<WorkspaceFingerprint>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+
+            if (plan != null && plan.Sources != null)
             {
-                NormalizedPath = sourcePath ?? string.Empty
+                for (int i = 0; i < plan.Sources.Count; i++)
+                {
+                    AddWorkspaceFingerprint(fingerprints, seen, plan.Sources[i], WorkspaceFingerprintKind.Source);
+                }
+            }
+
+            List<string> scannedPaths = CollectScannedSceneAndPrefabPaths(plan, options);
+            for (int i = 0; i < scannedPaths.Count; i++)
+            {
+                AddWorkspaceFingerprint(fingerprints, seen, scannedPaths[i], WorkspaceFingerprintKind.ScannedSceneOrPrefab);
+            }
+
+            List<string> destinationPaths = CollectDestinationAssetPaths(options);
+            for (int i = 0; i < destinationPaths.Count; i++)
+            {
+                AddWorkspaceFingerprint(fingerprints, seen, destinationPaths[i], WorkspaceFingerprintKind.DestinationAsset);
+            }
+
+            SortWorkspaceFingerprints(fingerprints);
+            return fingerprints;
+        }
+
+        private static void SortWorkspaceFingerprints(List<WorkspaceFingerprint> fingerprints)
+        {
+            fingerprints.Sort(delegate (WorkspaceFingerprint left, WorkspaceFingerprint right)
+            {
+                int path = string.CompareOrdinal(left.NormalizedPath, right.NormalizedPath);
+                return path != 0 ? path : left.Kind.CompareTo(right.Kind);
+            });
+        }
+
+        private static void AddWorkspaceFingerprint(
+            List<WorkspaceFingerprint> fingerprints,
+            HashSet<string> seen,
+            string path,
+            WorkspaceFingerprintKind kind)
+        {
+            WorkspaceFingerprint fingerprint = ComputeFileFingerprint(path, kind);
+            string key = BuildFingerprintKey(fingerprint);
+            if (seen.Add(key))
+            {
+                fingerprints.Add(fingerprint);
+            }
+        }
+
+        private static List<string> CollectScannedSceneAndPrefabPaths(MigrationPlan plan, MigrationOptions options)
+        {
+            SortedSet<string> paths = new SortedSet<string>(StringComparer.Ordinal);
+            if (plan != null && plan.Components != null)
+            {
+                for (int i = 0; i < plan.Components.Count; i++)
+                {
+                    PlannedComponentAction component = plan.Components[i];
+                    if (component != null && !string.IsNullOrEmpty(component.AssetPath))
+                    {
+                        paths.Add(component.AssetPath.Replace('\\', '/'));
+                    }
+                }
+            }
+
+            if (options != null && options.ScanScenesAndPrefabs && options.AssetSearchRoots != null)
+            {
+                for (int i = 0; i < options.AssetSearchRoots.Count; i++)
+                {
+                    string canonicalRoot;
+                    if (!IsCanonicalProjectAssetsPath(options.AssetSearchRoots[i], out canonicalRoot))
+                    {
+                        continue;
+                    }
+
+                    string fullRoot = ResolveFullPath(canonicalRoot);
+                    if (string.IsNullOrEmpty(fullRoot))
+                    {
+                        continue;
+                    }
+
+                    if (File.Exists(fullRoot))
+                    {
+                        if (IsSceneOrPrefabPath(fullRoot))
+                        {
+                            paths.Add(canonicalRoot);
+                        }
+
+                        continue;
+                    }
+
+                    if (!Directory.Exists(fullRoot))
+                    {
+                        continue;
+                    }
+
+                    string[] files;
+                    try
+                    {
+                        files = Directory.GetFiles(fullRoot, "*", SearchOption.AllDirectories);
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+
+                    for (int fileIndex = 0; fileIndex < files.Length; fileIndex++)
+                    {
+                        if (!IsSceneOrPrefabPath(files[fileIndex]))
+                        {
+                            continue;
+                        }
+
+                        string projectRelative;
+                        if (TryGetProjectAssetRelativePath(files[fileIndex], out projectRelative))
+                        {
+                            paths.Add(projectRelative);
+                        }
+                    }
+                }
+            }
+
+            return new List<string>(paths);
+        }
+
+        private static bool IsSceneOrPrefabPath(string path)
+        {
+            string extension = Path.GetExtension(path);
+            return string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(extension, ".unity", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static List<string> CollectDestinationAssetPaths(MigrationOptions options)
+        {
+            SortedSet<string> paths = new SortedSet<string>(StringComparer.Ordinal);
+            string canonicalOutputDirectory = null;
+            if (options != null && IsCanonicalProjectAssetsPath(options.OutputDirectory, out canonicalOutputDirectory))
+            {
+                string fullOutputDirectory = ResolveFullPath(canonicalOutputDirectory);
+                if (!string.IsNullOrEmpty(fullOutputDirectory) && Directory.Exists(fullOutputDirectory))
+                {
+                    string[] files;
+                    try
+                    {
+                        files = Directory.GetFiles(fullOutputDirectory, "*.asset", SearchOption.AllDirectories);
+                    }
+                    catch (Exception)
+                    {
+                        files = new string[0];
+                    }
+
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        string projectRelative;
+                        if (TryGetProjectAssetRelativePath(files[i], out projectRelative))
+                        {
+                            paths.Add(projectRelative);
+                        }
+                    }
+                }
+            }
+
+            UnityEngine.Object activeSettings = LocalizationEditorSettings.ActiveLocalizationSettings;
+            string settingsPath = activeSettings != null ? AssetDatabase.GetAssetPath(activeSettings) : string.Empty;
+            if (!string.IsNullOrEmpty(settingsPath) &&
+                string.Equals(Path.GetExtension(settingsPath), ".asset", StringComparison.OrdinalIgnoreCase) &&
+                !IsSameOrNestedProjectPath(settingsPath.Replace('\\', '/'), canonicalOutputDirectory))
+            {
+                string canonicalSettingsPath;
+                paths.Add(IsCanonicalProjectAssetsPath(settingsPath, out canonicalSettingsPath)
+                    ? canonicalSettingsPath
+                    : settingsPath.Replace('\\', '/'));
+            }
+
+            return new List<string>(paths);
+        }
+
+        private static bool IsSameOrNestedProjectPath(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder))
+            {
+                return false;
+            }
+
+            string normalizedPath = path.Replace('\\', '/').TrimEnd('/');
+            string normalizedFolder = folder.Replace('\\', '/').TrimEnd('/');
+            return string.Equals(normalizedPath, normalizedFolder, StringComparison.Ordinal) ||
+                   normalizedPath.StartsWith(normalizedFolder + "/", StringComparison.Ordinal);
+        }
+
+        private static WorkspaceFingerprint ComputeFileFingerprint(string path, WorkspaceFingerprintKind kind)
+        {
+            WorkspaceFingerprint fingerprint = new WorkspaceFingerprint
+            {
+                Kind = kind,
+                NormalizedPath = NormalizeFingerprintPath(path),
+                Exists = false,
+                Length = -1L,
+                LastWriteUtcTicks = 0L,
+                Sha256Hex = string.Empty
             };
 
-            if (string.IsNullOrEmpty(sourcePath))
+            if (string.IsNullOrEmpty(fingerprint.NormalizedPath))
             {
                 return fingerprint;
             }
 
             try
             {
-                string fullPath = ResolveFullPath(sourcePath);
+                string fullPath = ResolveFullPath(fingerprint.NormalizedPath);
                 if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
                 {
                     return fingerprint;
@@ -2627,23 +2878,66 @@ namespace LocSuite.I2Migrator.Editor.UI
             return fingerprint;
         }
 
-        private static bool FingerprintsMatch(IReadOnlyList<SourceFingerprint> left, IReadOnlyList<SourceFingerprint> right)
+        private static string NormalizeFingerprintPath(string path)
         {
-            if (left == null || right == null || left.Count != right.Count)
+            if (string.IsNullOrEmpty(path))
             {
+                return string.Empty;
+            }
+
+            string fullPath = ResolveFullPath(path);
+            string projectRelative;
+            if (!string.IsNullOrEmpty(fullPath) && TryGetProjectAssetRelativePath(fullPath, out projectRelative))
+            {
+                return projectRelative;
+            }
+
+            return path.Replace('\\', '/');
+        }
+
+        private static bool WorkspaceFingerprintsMatch(
+            IReadOnlyList<WorkspaceFingerprint> expected,
+            IReadOnlyList<WorkspaceFingerprint> current,
+            out string mismatchReason)
+        {
+            mismatchReason = string.Empty;
+            if (expected == null || current == null || expected.Count == 0)
+            {
+                mismatchReason = "The dry-run workspace fingerprint is missing. Re-run the preview.";
                 return false;
             }
 
-            for (int i = 0; i < left.Count; i++)
+            Dictionary<string, WorkspaceFingerprint> expectedByKey = IndexFingerprints(expected);
+            Dictionary<string, WorkspaceFingerprint> currentByKey = IndexFingerprints(current);
+            for (int i = 0; i < expected.Count; i++)
             {
-                SourceFingerprint a = left[i];
-                SourceFingerprint b = right[i];
-                if (a.Exists != b.Exists ||
-                    a.Length != b.Length ||
-                    a.LastWriteUtcTicks != b.LastWriteUtcTicks ||
-                    !string.Equals(a.NormalizedPath, b.NormalizedPath, StringComparison.Ordinal) ||
-                    !string.Equals(a.Sha256Hex, b.Sha256Hex, StringComparison.Ordinal))
+                WorkspaceFingerprint expectedFingerprint = expected[i];
+                string key = BuildFingerprintKey(expectedFingerprint);
+                WorkspaceFingerprint currentFingerprint;
+                if (!currentByKey.TryGetValue(key, out currentFingerprint))
                 {
+                    mismatchReason = DescribeFingerprintChange(expectedFingerprint.Kind, expectedFingerprint.NormalizedPath, "was deleted");
+                    return false;
+                }
+
+                if (!FingerprintContentsMatch(expectedFingerprint, currentFingerprint))
+                {
+                    string change = expectedFingerprint.Exists && !currentFingerprint.Exists
+                        ? "was deleted"
+                        : !expectedFingerprint.Exists && currentFingerprint.Exists
+                            ? "was added"
+                            : "changed";
+                    mismatchReason = DescribeFingerprintChange(expectedFingerprint.Kind, expectedFingerprint.NormalizedPath, change);
+                    return false;
+                }
+            }
+
+            for (int i = 0; i < current.Count; i++)
+            {
+                WorkspaceFingerprint currentFingerprint = current[i];
+                if (!expectedByKey.ContainsKey(BuildFingerprintKey(currentFingerprint)))
+                {
+                    mismatchReason = DescribeFingerprintChange(currentFingerprint.Kind, currentFingerprint.NormalizedPath, "was added");
                     return false;
                 }
             }
@@ -2651,8 +2945,50 @@ namespace LocSuite.I2Migrator.Editor.UI
             return true;
         }
 
-        private sealed class SourceFingerprint
+        private static Dictionary<string, WorkspaceFingerprint> IndexFingerprints(IReadOnlyList<WorkspaceFingerprint> fingerprints)
         {
+            Dictionary<string, WorkspaceFingerprint> indexed = new Dictionary<string, WorkspaceFingerprint>(StringComparer.Ordinal);
+            for (int i = 0; i < fingerprints.Count; i++)
+            {
+                indexed[BuildFingerprintKey(fingerprints[i])] = fingerprints[i];
+            }
+
+            return indexed;
+        }
+
+        private static string BuildFingerprintKey(WorkspaceFingerprint fingerprint)
+        {
+            return fingerprint.Kind.ToString() + "|" + fingerprint.NormalizedPath;
+        }
+
+        private static bool FingerprintContentsMatch(WorkspaceFingerprint left, WorkspaceFingerprint right)
+        {
+            return left.Exists == right.Exists &&
+                   left.Length == right.Length &&
+                   left.LastWriteUtcTicks == right.LastWriteUtcTicks &&
+                   string.Equals(left.Sha256Hex, right.Sha256Hex, StringComparison.Ordinal);
+        }
+
+        private static string DescribeFingerprintChange(WorkspaceFingerprintKind kind, string path, string change)
+        {
+            string subject = kind == WorkspaceFingerprintKind.Source
+                ? "I2 source"
+                : kind == WorkspaceFingerprintKind.ScannedSceneOrPrefab
+                    ? "Scanned scene or prefab"
+                    : "Destination Localization asset";
+            return subject + " " + change + " after the preview: " + path;
+        }
+
+        private enum WorkspaceFingerprintKind
+        {
+            Source = 0,
+            ScannedSceneOrPrefab = 1,
+            DestinationAsset = 2
+        }
+
+        private sealed class WorkspaceFingerprint
+        {
+            public WorkspaceFingerprintKind Kind;
             public string NormalizedPath = string.Empty;
             public bool Exists;
             public long Length;

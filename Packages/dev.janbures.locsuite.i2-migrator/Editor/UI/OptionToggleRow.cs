@@ -33,7 +33,9 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 name = toggleName,
                 text = string.Empty,
-                label = string.Empty
+                label = string.Empty,
+                focusable = false,
+                tabIndex = -1
             };
             createdToggle.AddToClassList("locsuite-option-toggle");
             checkboxColumn.Add(createdToggle);
@@ -64,7 +66,7 @@ namespace LocSuite.I2Migrator.Editor.UI
                 }
 
                 createdToggle.value = !createdToggle.value;
-                createdToggle.Focus();
+                row.Focus();
                 evt.StopPropagation();
             });
 

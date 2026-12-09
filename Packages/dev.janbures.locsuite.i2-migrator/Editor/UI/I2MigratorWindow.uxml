@@ -35,7 +35,7 @@
                         <Label text="Output &amp; reports" class="locsuite-card-title" />
                         <VisualElement name="output-directory-picker-host" class="locsuite-shared-control-host" />
                         <VisualElement name="report-directory-picker-host" class="locsuite-shared-control-host" />
-                        <Label text="Optional: defaults to a temporary folder when Export Reports is clicked." class="locsuite-help-text locsuite-indent-note" />
+                        <Label text="Optional: defaults to a temporary folder when the Export reports button is clicked." class="locsuite-help-text locsuite-indent-note" />
                     </VisualElement>
 
                     <VisualElement name="options-card" class="locsuite-card">
@@ -77,7 +77,7 @@
                     <VisualElement class="locsuite-step-footer-left" />
                     <Label name="source-next-status-label" class="locsuite-footer-status" />
                     <VisualElement class="locsuite-step-footer-right">
-                        <Button name="source-next-preview-button" text="Preview Migration -&gt;" class="locsuite-primary-button" />
+                        <Button name="source-next-preview-button" text="Preview migration" class="locsuite-primary-button" />
                     </VisualElement>
                 </VisualElement>
             </VisualElement>
@@ -112,12 +112,12 @@
 
                 <VisualElement name="preview-step-footer" class="locsuite-step-footer">
                     <VisualElement class="locsuite-step-footer-left">
-                        <Button name="preview-back-source-button" text="&lt;- Back to Source" class="locsuite-secondary-button" />
-                        <Button name="run-dry-run-button" text="Run Dry-Run Preview" class="locsuite-secondary-button" />
+                        <Button name="preview-back-source-button" text="Back" class="locsuite-secondary-button" />
+                        <Button name="run-dry-run-button" text="Run dry-run preview" class="locsuite-secondary-button" />
                     </VisualElement>
                     <Label name="preview-next-status-label" class="locsuite-footer-status" />
                     <VisualElement class="locsuite-step-footer-right">
-                        <Button name="preview-next-migrate-button" text="Continue to Migrate -&gt;" class="locsuite-primary-button" />
+                        <Button name="preview-next-migrate-button" text="Continue to migration" class="locsuite-primary-button" />
                     </VisualElement>
                 </VisualElement>
             </VisualElement>
@@ -129,23 +129,23 @@
                         <Label text="Migration applies the exact dry-run plan you reviewed. It never plans again behind your back." class="locsuite-help-text" />
                         <Label name="migrate-plan-summary-text" class="locsuite-summary-text" />
                         <Label name="migrate-destructive-indicator" class="locsuite-status-label" />
-                        <Label name="migrate-manual-review-reminder" class="locsuite-warning-text" />
+                        <Label name="migrate-manual-review-reminder" class="locsuite-warning-text locsuite-warning-note" />
                         <VisualElement name="migrate-stale-warning" class="locsuite-state-banner locsuite-state-error">
                             <Label text="The reviewed plan is stale or missing." class="locsuite-state-title" />
                             <Label text="Re-run the read-only dry-run preview before applying anything." class="locsuite-state-details" />
-                            <Button name="migrate-rerun-preview-button" text="Re-run Dry-Run Preview" class="locsuite-secondary-button" />
+                            <Button name="migrate-rerun-preview-button" text="Re-run dry-run preview" class="locsuite-secondary-button" />
                         </VisualElement>
-                        <Label name="preview-freshness-badge" text="Stale — Re-run Dry-Run Preview" class="locsuite-badge locsuite-badge-stale" />
+                        <Label name="preview-freshness-badge" text="Stale — Re-run dry-run preview" class="locsuite-badge locsuite-badge-stale" />
                     </VisualElement>
                 </ScrollView>
 
                 <VisualElement name="migrate-step-footer" class="locsuite-step-footer">
                     <VisualElement class="locsuite-step-footer-left">
-                        <Button name="migrate-back-preview-button" text="&lt;- Back to Preview" class="locsuite-secondary-button" />
+                        <Button name="migrate-back-preview-button" text="Back" class="locsuite-secondary-button" />
                     </VisualElement>
                     <Label name="preview-freshness-details" class="locsuite-footer-status" />
                     <VisualElement class="locsuite-step-footer-right">
-                        <Button name="apply-reviewed-plan-button" text="Apply Reviewed Plan" class="locsuite-primary-button" />
+                        <Button name="apply-reviewed-plan-button" text="Apply migration" class="locsuite-primary-button" />
                     </VisualElement>
                 </VisualElement>
             </VisualElement>
@@ -196,13 +196,13 @@
 
                 <VisualElement name="report-step-footer" class="locsuite-step-footer">
                     <VisualElement class="locsuite-step-footer-left">
-                        <Button name="report-back-source-button" text="&lt;- Back to Source" class="locsuite-secondary-button" />
-                        <Button name="report-view-preview-button" text="View Preview" class="locsuite-secondary-button" />
-                        <Button name="reveal-report-folder-button" text="Reveal Report Folder" class="locsuite-secondary-button" />
+                        <Button name="report-back-source-button" text="Edit sources" class="locsuite-secondary-button" />
+                        <Button name="report-view-preview-button" text="View preview" class="locsuite-secondary-button" />
+                        <Button name="reveal-report-folder-button" text="Reveal report folder" class="locsuite-secondary-button" />
                     </VisualElement>
                     <Label name="export-status-label" class="locsuite-footer-status" />
                     <VisualElement class="locsuite-step-footer-right">
-                        <Button name="export-reports-button" text="Export Reports" class="locsuite-primary-button" />
+                        <Button name="export-reports-button" text="Export reports" class="locsuite-primary-button" />
                     </VisualElement>
                 </VisualElement>
             </VisualElement>
