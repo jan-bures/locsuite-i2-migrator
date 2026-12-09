@@ -4,6 +4,8 @@ using System.IO;
 using LocSuite.I2Migrator.Editor.Model;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.Localization.Components;
 using UnityEngine.SceneManagement;
 
 namespace LocSuite.I2Migrator.Editor.Scanning
@@ -66,13 +68,14 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     result.Warnings.Add("YAML scan failed for '" + assetPath + "': " + ex.Message);
                 }
 
+                List<PlannedComponentAction> yamlComponents = new List<PlannedComponentAction>();
                 if (yamlResult != null)
                 {
                     for (int componentIndex = 0; componentIndex < yamlResult.Components.Count; componentIndex++)
                     {
                         PlannedComponentAction component = yamlResult.Components[componentIndex];
                         yamlKeys.Add(BuildIdentity(component));
-                        result.Components.Add(component);
+                        yamlComponents.Add(component);
                     }
 
                     result.ManualReviewItems.AddRange(yamlResult.ManualReviewItems);
@@ -82,8 +85,15 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 List<PlannedComponentAction> liveComponents;
                 List<ManualReviewItem> liveReviews;
                 bool hasMissingScripts;
-                ScanLiveAsset(assetPath, out liveComponents, out liveReviews, out hasMissingScripts);
+                Dictionary<long, LiveLocalizerState> liveLocalizerStates;
+                ScanLiveAsset(assetPath, out liveComponents, out liveReviews, out hasMissingScripts, out liveLocalizerStates);
                 result.ManualReviewItems.AddRange(liveReviews);
+                ApplyLiveLocalizerStates(yamlComponents, liveLocalizerStates);
+
+                for (int componentIndex = 0; componentIndex < yamlComponents.Count; componentIndex++)
+                {
+                    result.Components.Add(yamlComponents[componentIndex]);
+                }
 
                 for (int componentIndex = 0; componentIndex < liveComponents.Count; componentIndex++)
                 {
@@ -118,6 +128,48 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             int existingListenerCount,
             out PlannedComponentAction action,
             List<ManualReviewItem> reviewItems)
+        {
+            LocalizerComponentKind existingType = hasExistingLocalizer
+                ? (targetKind == TargetComponentKind.UiImage || targetKind == TargetComponentKind.SpriteRenderer
+                    ? LocalizerComponentKind.LocalizeSpriteEvent
+                    : targetKind == TargetComponentKind.Unknown
+                        ? LocalizerComponentKind.None
+                        : LocalizerComponentKind.LocalizeStringEvent)
+                : LocalizerComponentKind.None;
+            return TryExtractFromSerializedObject(
+                so,
+                assetPath,
+                assetKind,
+                hierarchyPath,
+                componentFileId,
+                targetKind,
+                targetComponentFileId,
+                hasExistingLocalizer,
+                existingTable,
+                existingKey,
+                existingListenerCount,
+                out action,
+                reviewItems,
+                existingType,
+                false);
+        }
+
+        internal static bool TryExtractFromSerializedObject(
+            SerializedObject so,
+            string assetPath,
+            string assetKind,
+            string hierarchyPath,
+            long componentFileId,
+            TargetComponentKind targetKind,
+            long targetComponentFileId,
+            bool hasExistingLocalizer,
+            string existingTable,
+            string existingKey,
+            int existingListenerCount,
+            out PlannedComponentAction action,
+            List<ManualReviewItem> reviewItems,
+            LocalizerComponentKind existingLocalizerType,
+            bool existingListenerMatchesTarget)
         {
             action = null;
             if (so == null)
@@ -158,6 +210,8 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 HasCallback = hasCallback,
                 ScanSource = ComponentScanSource.SerializedObject,
                 HasExistingLocalizer = hasExistingLocalizer,
+                ExistingLocalizerType = existingLocalizerType,
+                ExistingListenerMatchesTarget = existingListenerMatchesTarget,
                 ExistingLocalizerTable = existingTable ?? string.Empty,
                 ExistingLocalizerKey = existingKey ?? string.Empty,
                 ExistingListenerCount = existingListenerCount
@@ -229,6 +283,7 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 string fullPath = ToFullPath(assetPath);
                 if (!File.Exists(fullPath))
                 {
+                    AddCSharpScanWarning(merged, assetPath, "C# script not found and was skipped: " + assetPath);
                     continue;
                 }
 
@@ -237,17 +292,44 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     CSharpUsageScanResult result = CSharpUsageScanner.ScanFile(fullPath, assetPath);
                     merged.Usages.AddRange(result.Usages);
                     merged.ManualReviewItems.AddRange(result.ManualReviewItems);
+                    merged.Warnings.AddRange(result.Warnings);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // A malformed or unreadable script is not an I2 usage. Report exporters already
-                    // carry scanner findings, and scanning must remain best-effort and read-only.
+                    AddCSharpScanWarning(
+                        merged,
+                        assetPath,
+                        "C# scan failed for '" + assetPath + "': " + ex.Message);
                 }
             }
 
             merged.Usages.Sort(CompareUsages);
             merged.ManualReviewItems.Sort(CompareReviewItems);
+            merged.Warnings.Sort(StringComparer.Ordinal);
             return merged;
+        }
+
+        private static void AddCSharpScanWarning(
+            CSharpUsageScanResult merged,
+            string assetPath,
+            string warning)
+        {
+            if (merged == null || string.IsNullOrEmpty(warning))
+            {
+                return;
+            }
+
+            merged.Warnings.Add(warning);
+            merged.ManualReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.YamlParseFallback,
+                ManualReviewSeverity.Warning,
+                assetPath ?? string.Empty,
+                string.Empty,
+                string.Empty,
+                string.Empty,
+                warning,
+                "Inspect the unreadable script manually for I2 Localization API usage.",
+                "The C# scanner could not read this file, so I2 API calls in it may have been missed."));
         }
 
         internal static string ToFullPath(string assetPath)
@@ -390,10 +472,12 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             string assetPath,
             out List<PlannedComponentAction> components,
             out List<ManualReviewItem> reviewItems,
-            out bool hasMissingScripts)
+            out bool hasMissingScripts,
+            out Dictionary<long, LiveLocalizerState> localizerStates)
         {
             components = new List<PlannedComponentAction>();
             reviewItems = new List<ManualReviewItem>();
+            localizerStates = new Dictionary<long, LiveLocalizerState>();
             hasMissingScripts = false;
 
             string extension = Path.GetExtension(assetPath);
@@ -402,7 +486,8 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 GameObject root = AssetDatabase.LoadMainAssetAtPath(assetPath) as GameObject;
                 if (root != null)
                 {
-                    ScanGameObjectTree(root.transform, assetPath, "Prefab", components, reviewItems, ref hasMissingScripts);
+                    string rootIndex = root.transform.GetSiblingIndex().ToString();
+                    ScanGameObjectTree(root.transform, assetPath, "Prefab", components, reviewItems, ref hasMissingScripts, rootIndex, localizerStates);
                 }
 
                 return;
@@ -425,7 +510,7 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 GameObject[] roots = scene.GetRootGameObjects();
                 for (int rootIndex = 0; rootIndex < roots.Length; rootIndex++)
                 {
-                    ScanGameObjectTree(roots[rootIndex].transform, assetPath, "Scene", components, reviewItems, ref hasMissingScripts);
+                    ScanGameObjectTree(roots[rootIndex].transform, assetPath, "Scene", components, reviewItems, ref hasMissingScripts, rootIndex.ToString(), localizerStates);
                 }
             }
         }
@@ -436,13 +521,17 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             string assetKind,
             List<PlannedComponentAction> components,
             List<ManualReviewItem> reviewItems,
-            ref bool hasMissingScripts)
+            ref bool hasMissingScripts,
+            string hierarchyIndexPath,
+            Dictionary<long, LiveLocalizerState> localizerStates = null)
         {
             GameObject gameObject = transform.gameObject;
             string hierarchyPath = BuildHierarchyPath(transform);
 
             Component[] allComponents = gameObject.GetComponents<Component>();
             TargetComponentKind targetKind = TargetComponentKind.Unknown;
+            Component targetComponent = null;
+            int compatibleTargetCount = 0;
             for (int i = 0; i < allComponents.Length; i++)
             {
                 Component component = allComponents[i];
@@ -453,19 +542,54 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 }
 
                 TargetComponentKind kind = ClassifyTargetComponent(component);
-                if (kind != TargetComponentKind.Unknown)
+                if (kind == TargetComponentKind.Unknown)
+                {
+                    continue;
+                }
+
+                compatibleTargetCount++;
+                if (targetComponent == null)
                 {
                     targetKind = kind;
-                    break;
+                    targetComponent = component;
                 }
             }
 
-            bool hasLocalizer = false;
-            string existingTable = string.Empty;
-            string existingKey = string.Empty;
-            int listenerCount = 0;
-            ReadExistingLocalizer(allComponents, out hasLocalizer, out existingTable, out existingKey, out listenerCount);
+            bool hasAmbiguousTarget = compatibleTargetCount > 1;
+            long gameObjectFileId = GetPersistentFileId(gameObject);
+            long targetComponentFileId = GetPersistentFileId(targetComponent);
 
+            bool hasLocalizer;
+            LocalizerComponentKind existingLocalizerType;
+            string existingTable;
+            string existingKey;
+            int listenerCount;
+            bool existingListenerMatchesTarget;
+            ReadExistingLocalizer(
+                allComponents,
+                targetKind,
+                targetComponent,
+                targetComponentFileId,
+                out hasLocalizer,
+                out existingLocalizerType,
+                out existingTable,
+                out existingKey,
+                out listenerCount,
+                out existingListenerMatchesTarget);
+
+            if (hasLocalizer && gameObjectFileId != 0 && localizerStates != null)
+            {
+                localizerStates[gameObjectFileId] = new LiveLocalizerState
+                {
+                    ExistingLocalizerType = existingLocalizerType,
+                    Table = existingTable,
+                    Key = existingKey,
+                    ListenerCount = listenerCount,
+                    ListenerMatchesTarget = existingListenerMatchesTarget
+                };
+            }
+
+            bool ambiguityReviewAdded = false;
             MonoBehaviour[] behaviours = gameObject.GetComponents<MonoBehaviour>();
             for (int i = 0; i < behaviours.Length; i++)
             {
@@ -492,30 +616,107 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                         assetPath,
                         assetKind,
                         hierarchyPath,
-                        0,
+                        GetPersistentFileId(behaviour),
                         targetKind,
-                        0,
+                        targetComponentFileId,
                         hasLocalizer,
                         existingTable,
                         existingKey,
                         listenerCount,
                         out action,
-                        reviewItems))
+                        reviewItems,
+                        existingLocalizerType,
+                        existingListenerMatchesTarget))
                 {
+                    action.GameObjectFileId = gameObjectFileId;
+                    action.HierarchyIndexPath = hierarchyIndexPath ?? string.Empty;
+                    action.HasAmbiguousTarget = hasAmbiguousTarget;
                     components.Add(action);
+
+                    if (hasAmbiguousTarget && !ambiguityReviewAdded)
+                    {
+                        ambiguityReviewAdded = true;
+                        reviewItems?.Add(new ManualReviewItem(
+                            ManualReviewCategory.MissingComponentTarget,
+                            ManualReviewSeverity.ActionRequired,
+                            assetPath ?? string.Empty,
+                            hierarchyPath ?? string.Empty,
+                            action.PrimaryTerm,
+                            string.Empty,
+                            targetKind.ToString(),
+                            "Keep exactly one compatible target component on this GameObject, then re-run the scan.",
+                            "More than one compatible target component (TMP_Text, UI.Text, UI.Image, or " +
+                            "SpriteRenderer) sits on this GameObject, so the migrator cannot pick a sibling safely."));
+                    }
                 }
             }
 
             for (int childIndex = 0; childIndex < transform.childCount; childIndex++)
             {
+                Transform child = transform.GetChild(childIndex);
+                string childIndexPath = (hierarchyIndexPath ?? string.Empty) + "/" + child.GetSiblingIndex().ToString();
                 ScanGameObjectTree(
-                    transform.GetChild(childIndex),
+                    child,
                     assetPath,
                     assetKind,
                     components,
                     reviewItems,
-                    ref hasMissingScripts);
+                    ref hasMissingScripts,
+                    childIndexPath,
+                    localizerStates);
             }
+        }
+
+        private static void ApplyLiveLocalizerStates(
+            List<PlannedComponentAction> yamlComponents,
+            Dictionary<long, LiveLocalizerState> localizerStates)
+        {
+            if (yamlComponents == null || localizerStates == null || localizerStates.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < yamlComponents.Count; i++)
+            {
+                PlannedComponentAction component = yamlComponents[i];
+                LiveLocalizerState state;
+                if (component == null ||
+                    component.GameObjectFileId == 0 ||
+                    !localizerStates.TryGetValue(component.GameObjectFileId, out state))
+                {
+                    continue;
+                }
+
+                component.HasExistingLocalizer = true;
+                component.ExistingLocalizerType = state.ExistingLocalizerType;
+                component.ExistingLocalizerTable = state.Table ?? string.Empty;
+                component.ExistingLocalizerKey = state.Key ?? string.Empty;
+                component.ExistingListenerCount = state.ListenerCount;
+                component.ExistingListenerMatchesTarget = state.ListenerMatchesTarget;
+            }
+        }
+
+        private sealed class LiveLocalizerState
+        {
+            public LocalizerComponentKind ExistingLocalizerType { get; set; }
+            public string Table { get; set; }
+            public string Key { get; set; }
+            public int ListenerCount { get; set; }
+            public bool ListenerMatchesTarget { get; set; }
+        }
+
+        private static long GetPersistentFileId(UnityEngine.Object unityObject)
+        {
+            if (unityObject == null)
+            {
+                return 0;
+            }
+
+            string ignoredGuid;
+            long localId;
+            return AssetDatabase.TryGetGUIDAndLocalFileIdentifier(unityObject, out ignoredGuid, out localId)
+                ? localId
+                : 0;
         }
 
         private static TargetComponentKind ClassifyTargetComponent(Component component)
@@ -546,15 +747,33 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
         private static void ReadExistingLocalizer(
             Component[] components,
+            TargetComponentKind targetKind,
+            Component targetComponent,
+            long targetFileId,
             out bool hasLocalizer,
+            out LocalizerComponentKind localizerType,
             out string table,
             out string key,
-            out int listenerCount)
+            out int listenerCount,
+            out bool listenerMatchesTarget)
         {
             hasLocalizer = false;
+            localizerType = LocalizerComponentKind.None;
             table = string.Empty;
             key = string.Empty;
             listenerCount = 0;
+            listenerMatchesTarget = false;
+
+            LocalizerComponentKind desired =
+                targetKind == TargetComponentKind.UiImage || targetKind == TargetComponentKind.SpriteRenderer
+                    ? LocalizerComponentKind.LocalizeSpriteEvent
+                    : targetKind == TargetComponentKind.TmpText || targetKind == TargetComponentKind.LegacyText
+                        ? LocalizerComponentKind.LocalizeStringEvent
+                        : LocalizerComponentKind.None;
+            if (desired == LocalizerComponentKind.None)
+            {
+                return;
+            }
 
             for (int i = 0; i < components.Length; i++)
             {
@@ -564,23 +783,93 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     continue;
                 }
 
-                string typeName = component.GetType().FullName ?? string.Empty;
-                bool stringEvent = typeName == "UnityEngine.Localization.Components.LocalizeStringEvent";
-                bool assetEvent = typeName == "UnityEngine.Localization.Components.LocalizeSpriteEvent";
-                if (!stringEvent && !assetEvent)
+                LocalizeStringEvent stringLocalizer = component as LocalizeStringEvent;
+                LocalizeSpriteEvent spriteLocalizer = component as LocalizeSpriteEvent;
+                LocalizerComponentKind candidateKind = stringLocalizer != null
+                    ? LocalizerComponentKind.LocalizeStringEvent
+                    : spriteLocalizer != null
+                        ? LocalizerComponentKind.LocalizeSpriteEvent
+                        : LocalizerComponentKind.None;
+                if (candidateKind != desired)
                 {
                     continue;
                 }
 
                 SerializedObject serializedObject = new SerializedObject(component);
-                string referencePath = stringEvent ? "m_StringReference" : "m_AssetReference";
-                string eventPath = stringEvent ? "m_UpdateString" : "m_UpdateAsset";
-                table = FindNestedString(serializedObject, referencePath, "m_TableReference.m_TableCollectionName");
-                key = FindNestedString(serializedObject, referencePath, "m_TableEntryReference.m_Key");
-                listenerCount = CountPersistentListeners(serializedObject.FindProperty(eventPath));
-                hasLocalizer = true;
-                return;
+                string referencePath = candidateKind == LocalizerComponentKind.LocalizeStringEvent
+                    ? "m_StringReference"
+                    : "m_AssetReference";
+                string eventPath = candidateKind == LocalizerComponentKind.LocalizeStringEvent
+                    ? "m_UpdateString"
+                    : "m_UpdateAsset";
+                string candidateTable = FindNestedString(serializedObject, referencePath, "m_TableReference.m_TableCollectionName");
+                string candidateKey = FindNestedString(serializedObject, referencePath, "m_TableEntryReference.m_Key");
+                int candidateListenerCount = CountPersistentListeners(serializedObject.FindProperty(eventPath));
+
+                UnityEventBase unityEvent = stringLocalizer != null
+                    ? (UnityEventBase)stringLocalizer.OnUpdateString
+                    : spriteLocalizer.OnUpdateAsset;
+                string expectedMethod = candidateKind == LocalizerComponentKind.LocalizeSpriteEvent
+                    ? "set_sprite"
+                    : "set_text";
+                bool candidateMatches = HasMatchingLiveListener(
+                    unityEvent,
+                    targetComponent,
+                    targetFileId,
+                    expectedMethod);
+
+                // Prefer the localizer that already drives the scanned target, but still inspect
+                // every same-kind localizer before choosing. This keeps same-name sibling objects
+                // and multi-localizer objects deterministic.
+                if (!hasLocalizer || (candidateMatches && !listenerMatchesTarget))
+                {
+                    hasLocalizer = true;
+                    localizerType = candidateKind;
+                    table = candidateTable;
+                    key = candidateKey;
+                    listenerCount = candidateListenerCount;
+                    listenerMatchesTarget = candidateMatches;
+                }
             }
+        }
+
+        private static bool HasMatchingLiveListener(
+            UnityEventBase unityEvent,
+            Component targetComponent,
+            long targetFileId,
+            string expectedMethod)
+        {
+            if (unityEvent == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < unityEvent.GetPersistentEventCount(); i++)
+            {
+                if (unityEvent.GetPersistentListenerState(i) != UnityEventCallState.EditorAndRuntime ||
+                    !string.Equals(unityEvent.GetPersistentMethodName(i), expectedMethod, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                UnityEngine.Object persistentTarget = unityEvent.GetPersistentTarget(i);
+                if (persistentTarget == null)
+                {
+                    continue;
+                }
+
+                if (targetComponent != null && persistentTarget == targetComponent)
+                {
+                    return true;
+                }
+
+                if (targetFileId != 0 && GetPersistentFileId(persistentTarget) == targetFileId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static string FindNestedString(SerializedObject serializedObject, string rootPath, string nestedPath)
@@ -643,11 +932,13 @@ namespace LocSuite.I2Migrator.Editor.Scanning
 
             if (component.ComponentFileId != 0)
             {
-                return component.AssetPath + "|" + component.HierarchyPath + "|" +
-                       component.ComponentFileId;
+                return component.AssetPath + "|file:" + component.ComponentFileId;
             }
 
-            return component.AssetPath + "|" + component.HierarchyPath + "|term:" + component.PrimaryTerm;
+            string objectKey = !string.IsNullOrEmpty(component.HierarchyIndexPath)
+                ? "index:" + component.HierarchyIndexPath
+                : "path:" + component.HierarchyPath;
+            return component.AssetPath + "|" + objectKey + "|term:" + component.PrimaryTerm;
         }
 
         private static void SortAndDeduplicate(ScenePrefabScanResult result)
@@ -685,6 +976,12 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 return compare;
             }
 
+            compare = CompareHierarchyIndexPaths(left.HierarchyIndexPath, right.HierarchyIndexPath);
+            if (compare != 0)
+            {
+                return compare;
+            }
+
             compare = string.CompareOrdinal(left.HierarchyPath, right.HierarchyPath);
             if (compare != 0)
             {
@@ -698,6 +995,51 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             }
 
             return string.CompareOrdinal(left.PrimaryTerm, right.PrimaryTerm);
+        }
+
+        private static int CompareHierarchyIndexPaths(string left, string right)
+        {
+            if (string.IsNullOrEmpty(left) && string.IsNullOrEmpty(right))
+            {
+                return 0;
+            }
+
+            if (string.IsNullOrEmpty(left))
+            {
+                return 1;
+            }
+
+            if (string.IsNullOrEmpty(right))
+            {
+                return -1;
+            }
+
+            string[] leftParts = left.Split('/');
+            string[] rightParts = right.Split('/');
+            int count = leftParts.Length < rightParts.Length ? leftParts.Length : rightParts.Length;
+            for (int i = 0; i < count; i++)
+            {
+                int leftNumber;
+                int rightNumber;
+                bool leftNumeric = int.TryParse(leftParts[i], out leftNumber);
+                bool rightNumeric = int.TryParse(rightParts[i], out rightNumber);
+                int compare;
+                if (leftNumeric && rightNumeric)
+                {
+                    compare = leftNumber.CompareTo(rightNumber);
+                }
+                else
+                {
+                    compare = string.CompareOrdinal(leftParts[i], rightParts[i]);
+                }
+
+                if (compare != 0)
+                {
+                    return compare;
+                }
+            }
+
+            return leftParts.Length.CompareTo(rightParts.Length);
         }
 
         private static int CompareUsages(PlannedCSharpUsage left, PlannedCSharpUsage right)

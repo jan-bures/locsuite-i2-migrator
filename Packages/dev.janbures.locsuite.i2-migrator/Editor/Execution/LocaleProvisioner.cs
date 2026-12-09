@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.Localization;
 using UnityEngine;
 using UnityEngine.Localization;
+using UnityEngine.Localization.Pseudo;
 using UnityEngine.Localization.Settings;
 
 namespace LocSuite.I2Migrator.Editor.Execution
@@ -73,15 +74,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     continue;
                 }
 
-                LocaleIdentifier identifier = new LocaleIdentifier(planned.ResolvedLocaleCode);
-                Locale locale = LocalizationEditorSettings.GetLocale(identifier);
+                Locale locale = FindExistingLocale(planned.ResolvedLocaleCode);
                 if (locale == null)
                 {
+                    LocaleIdentifier identifier = new LocaleIdentifier(planned.ResolvedLocaleCode);
                     locale = Locale.CreateLocale(identifier);
                     string assetPath = localesDirectory + "/" + SanitizeFileName(planned.ResolvedLocaleCode) + ".asset";
                     assetPath = AssetDatabase.GenerateUniqueAssetPath(assetPath);
                     AssetDatabase.CreateAsset(locale, assetPath);
-                    LocalizationEditorSettings.AddLocale(locale, false);
                     AddUnique(createdAssetPaths, assetPath);
                     planned.Action = LocaleActionKind.Create;
                     planned.AssetPath = assetPath;
@@ -92,10 +92,105 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     planned.AssetPath = AssetDatabase.GetAssetPath(locale) ?? string.Empty;
                 }
 
+                if (!IsRegisteredLocale(locale))
+                {
+                    LocalizationEditorSettings.AddLocale(locale, false);
+                }
+
                 activeLocales.Add(locale);
             }
 
             return activeLocales;
+        }
+
+        private static Locale FindExistingLocale(string localeCode)
+        {
+            if (string.IsNullOrEmpty(localeCode))
+            {
+                return null;
+            }
+
+            List<Locale> candidates = new List<Locale>();
+            try
+            {
+                candidates.AddRange(LocalizationEditorSettings.GetLocales());
+            }
+            catch (Exception)
+            {
+                // A missing or partially initialized Addressables configuration must not prevent
+                // reuse of ordinary Locale assets that already exist in the project.
+            }
+
+            string[] guids = AssetDatabase.FindAssets("t:Locale");
+            List<string> paths = new List<string>();
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    paths.Add(path);
+                }
+            }
+
+            paths.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < paths.Count; i++)
+            {
+                Locale asset = AssetDatabase.LoadAssetAtPath<Locale>(paths[i]);
+                if (asset != null)
+                {
+                    candidates.Add(asset);
+                }
+            }
+
+            HashSet<int> inspected = new HashSet<int>();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                Locale candidate = candidates[i];
+                if (candidate == null || candidate is PseudoLocale || !inspected.Add(candidate.GetInstanceID()))
+                {
+                    continue;
+                }
+
+                if (string.Equals(candidate.Identifier.Code, localeCode, StringComparison.OrdinalIgnoreCase))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool IsRegisteredLocale(Locale locale)
+        {
+            if (locale == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                IList<Locale> registered = LocalizationEditorSettings.GetLocales();
+                for (int i = 0; i < registered.Count; i++)
+                {
+                    Locale candidate = registered[i];
+                    if (candidate == null || candidate is PseudoLocale)
+                    {
+                        continue;
+                    }
+
+                    if (candidate == locale ||
+                        string.Equals(candidate.Identifier.Code, locale.Identifier.Code, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            return false;
         }
 
         internal static string NormalizeProjectPath(string path)

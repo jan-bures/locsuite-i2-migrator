@@ -21,7 +21,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             MigrationOptions options,
             IList<Locale> activeLocales,
             List<string> createdTableAssets,
-            out int modifiedEntries)
+            out int modifiedEntries,
+            List<ManualReviewItem> runtimeReviewItems = null)
         {
             if (plan == null)
             {
@@ -85,6 +86,12 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     }
 
                     StringTableEntry entry = table.GetEntry(planned.EntryKey);
+                    if (ShouldPreserveWriteTimeEntry(planned, entry, effectiveOptions))
+                    {
+                        AddPreservedEntryReview(runtimeReviewItems, tableName, planned);
+                        continue;
+                    }
+
                     if (entry == null)
                     {
                         entry = table.AddEntry(planned.EntryKey, planned.ConvertedValue ?? string.Empty);
@@ -108,6 +115,45 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     }
                 }
             }
+        }
+
+        private static bool ShouldPreserveWriteTimeEntry(
+            PlannedEntryAction planned,
+            StringTableEntry existingEntry,
+            MigrationOptions options)
+        {
+            if (!options.PreserveExistingEntriesOnRerun || existingEntry == null)
+            {
+                return false;
+            }
+
+            // A normal reviewed plan emits SkipExisting for entries that existed during preview.
+            // Re-checking here closes the race where a user creates the entry after the preview,
+            // and also protects Execute from stale or hand-edited Add/Update plans.
+            return planned.Action == EntryActionKind.Add || planned.Action == EntryActionKind.Update;
+        }
+
+        private static void AddPreservedEntryReview(
+            List<ManualReviewItem> runtimeReviewItems,
+            string tableName,
+            PlannedEntryAction planned)
+        {
+            if (runtimeReviewItems == null || planned == null)
+            {
+                return;
+            }
+
+            runtimeReviewItems.Add(new ManualReviewItem(
+                ManualReviewCategory.DuplicateTerm,
+                ManualReviewSeverity.Warning,
+                string.Empty,
+                string.Empty,
+                planned.EntryKey,
+                planned.LocaleCode,
+                planned.ConvertedValue,
+                "Keep the existing table entry, or disable PreserveExistingEntriesOnRerun and rebuild the plan.",
+                "Table '" + tableName + "' already contained key '" + planned.EntryKey + "' at write time. " +
+                "The entry was created after the preview or came from a stale plan, so it was preserved."));
         }
 
         private static Dictionary<string, List<PlannedEntryAction>> GroupEntries(MigrationPlan plan)
@@ -202,8 +248,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             Comment existing = entry.GetMetadata<Comment>();
-            if (existing != null && string.Equals(existing.CommentText, description, StringComparison.Ordinal))
+            if (existing != null)
             {
+                if (!string.Equals(existing.CommentText, description, StringComparison.Ordinal))
+                {
+                    existing.CommentText = description;
+                }
+
                 return;
             }
 

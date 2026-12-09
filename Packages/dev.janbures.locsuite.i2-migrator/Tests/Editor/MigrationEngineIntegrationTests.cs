@@ -11,6 +11,7 @@ using LocSuite.I2Migrator.Editor.Tests.TestDoubles;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
+using UnityEditor.Events;
 using UnityEditor.Localization;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -35,14 +36,29 @@ namespace LocSuite.I2Migrator.Editor.Tests
         private UnityEngine.Localization.Settings.LocalizationSettings _previousSettings;
         private bool _hadAddressableAssetsData;
         private bool _hadAddressableConfigObject;
+        private SceneSetup[] _previousSceneSetup;
+        private bool _sceneTemplateSettingsExisted;
+        private byte[] _sceneTemplateSettingsBytes;
+        private bool _editorBuildSettingsExisted;
+        private byte[] _editorBuildSettingsBytes;
 
         [SetUp]
         public void SetUp()
         {
             _previousSettings = LocalizationEditorSettings.ActiveLocalizationSettings;
+            _previousSceneSetup = EditorSceneManager.GetSceneManagerSetup();
             _hadAddressableAssetsData = AssetDatabase.IsValidFolder("Assets/AddressableAssetsData");
             UnityEngine.Object addressableConfigObject;
             _hadAddressableConfigObject = EditorBuildSettings.TryGetConfigObject("com.unity.addressableassets", out addressableConfigObject);
+
+            string sceneTemplateSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "ProjectSettings/SceneTemplateSettings.json");
+            _sceneTemplateSettingsExisted = File.Exists(sceneTemplateSettingsPath);
+            _sceneTemplateSettingsBytes = _sceneTemplateSettingsExisted ? File.ReadAllBytes(sceneTemplateSettingsPath) : null;
+
+            string editorBuildSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "ProjectSettings/EditorBuildSettings.asset");
+            _editorBuildSettingsExisted = File.Exists(editorBuildSettingsPath);
+            _editorBuildSettingsBytes = _editorBuildSettingsExisted ? File.ReadAllBytes(editorBuildSettingsPath) : null;
+
             string guid = Guid.NewGuid().ToString("N");
             _tempRoot = "Assets/_LocSuiteTestTemp_" + guid;
             _prefabPath = _tempRoot + "/MigrationTarget.prefab";
@@ -73,11 +89,25 @@ namespace LocSuite.I2Migrator.Editor.Tests
         {
             try
             {
-                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                if (_previousSceneSetup != null && _previousSceneSetup.Length > 0)
+                {
+                    EditorSceneManager.RestoreSceneManagerSetup(_previousSceneSetup);
+                }
+                else
+                {
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                }
             }
             catch (Exception)
             {
-                // Scene cleanup is best-effort; asset cleanup below is the deterministic part.
+                try
+                {
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                }
+                catch (Exception)
+                {
+                    // Scene cleanup is best-effort; asset cleanup below is the deterministic part.
+                }
             }
 
             try
@@ -122,6 +152,38 @@ namespace LocSuite.I2Migrator.Editor.Tests
             if (!string.IsNullOrEmpty(_reportDirectory) && Directory.Exists(_reportDirectory))
             {
                 Directory.Delete(_reportDirectory, true);
+            }
+
+            string sceneTemplateSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "ProjectSettings/SceneTemplateSettings.json");
+            if (_sceneTemplateSettingsExisted)
+            {
+                byte[] currentSceneTemplateBytes = File.Exists(sceneTemplateSettingsPath)
+                    ? File.ReadAllBytes(sceneTemplateSettingsPath)
+                    : null;
+                if (!BytesEqual(currentSceneTemplateBytes, _sceneTemplateSettingsBytes))
+                {
+                    File.WriteAllBytes(sceneTemplateSettingsPath, _sceneTemplateSettingsBytes);
+                }
+            }
+            else if (File.Exists(sceneTemplateSettingsPath))
+            {
+                File.Delete(sceneTemplateSettingsPath);
+            }
+
+            string editorBuildSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "ProjectSettings/EditorBuildSettings.asset");
+            if (_editorBuildSettingsExisted)
+            {
+                byte[] currentEditorBuildSettingsBytes = File.Exists(editorBuildSettingsPath)
+                    ? File.ReadAllBytes(editorBuildSettingsPath)
+                    : null;
+                if (!BytesEqual(currentEditorBuildSettingsBytes, _editorBuildSettingsBytes))
+                {
+                    File.WriteAllBytes(editorBuildSettingsPath, _editorBuildSettingsBytes);
+                }
+            }
+            else if (File.Exists(editorBuildSettingsPath))
+            {
+                File.Delete(editorBuildSettingsPath);
             }
 
             AssetDatabase.Refresh();
@@ -200,7 +262,8 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(LocalizationEditorSettings.ActiveLocalizationSettings, Is.Null);
             Assert.That(AssetDatabase.FindAssets(string.Empty).Length, Is.EqualTo(assetCountBefore));
             Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
-            Assert.That(first.Plan.Summary.ComponentsMigrate, Is.GreaterThanOrEqualTo(5));
+            Assert.That(first.Plan.Summary.ComponentsMigrate, Is.EqualTo(2));
+            Assert.That(first.Plan.Summary.ComponentsSkipManualReview, Is.GreaterThanOrEqualTo(3));
             Assert.That(first.Plan.CSharpUsages.Count, Is.GreaterThanOrEqualTo(1));
 
             string firstJson = ReportExporter.ExportJson(first.Plan, first);
@@ -268,23 +331,16 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 subtitleObject.GetComponent<Text>());
 
             GameObject imageObject = FindChild(prefab.transform, "MigrationTarget/Icon").gameObject;
-            LocalizeSpriteEvent imageLocalizer = imageObject.GetComponent<LocalizeSpriteEvent>();
-            Assert.NotNull(imageLocalizer);
-            AssertPersistentSpriteListener(imageLocalizer, imageObject.GetComponent<Image>());
+            Assert.Null(imageObject.GetComponent<LocalizeSpriteEvent>(), "Unresolved sprite terms must stay skipped until an asset table exists.");
 
             GameObject spriteObject = FindChild(prefab.transform, "MigrationTarget/Sprite").gameObject;
-            LocalizeSpriteEvent spriteLocalizer = spriteObject.GetComponent<LocalizeSpriteEvent>();
-            Assert.NotNull(spriteLocalizer);
-            Assert.That(spriteLocalizer.AssetReference.TableReference.TableCollectionName, Is.EqualTo("Sprites"));
-            AssertPersistentSpriteListener(spriteLocalizer, spriteObject.GetComponent<SpriteRenderer>());
+            Assert.Null(spriteObject.GetComponent<LocalizeSpriteEvent>(), "Unresolved sprite terms must stay skipped until an asset table exists.");
 
             Scene scene = EditorSceneManager.OpenScene(_scenePath, OpenSceneMode.Single);
             try
             {
                 GameObject background = FindChildInScene(scene, "SceneRoot/Background");
-                LocalizeSpriteEvent sceneLocalizer = background.GetComponent<LocalizeSpriteEvent>();
-                Assert.NotNull(sceneLocalizer);
-                AssertPersistentSpriteListener(sceneLocalizer, background.GetComponent<SpriteRenderer>());
+                Assert.Null(background.GetComponent<LocalizeSpriteEvent>(), "Unresolved scene sprite terms must stay skipped until an asset table exists.");
             }
             finally
             {
@@ -299,6 +355,11 @@ namespace LocSuite.I2Migrator.Editor.Tests
             StringAssert.Contains("migration-report", Path.GetFileName(result.JsonReportPath).ToLowerInvariant());
             StringAssert.Contains("# I2 Localization migration report", markdown);
             StringAssert.Contains("CSharpUsage", markdown);
+            StringAssert.Contains("\"succeeded\": true", json);
+            StringAssert.Contains("\"jsonReportPath\":", json);
+            StringAssert.Contains("- Succeeded: yes", markdown);
+            StringAssert.Contains("| Category | Severity | Asset | Object | Term | Locale | Suggested Action | Details |", markdown);
+            StringAssert.Contains("Components skipped (manual review)", markdown);
         }
 
         [Test]
@@ -316,7 +377,12 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             int localeCount = LocalizationEditorSettings.GetLocales().Count();
             int uiEntryCount = CountEntries("UI");
-            MigrationResult second = MigrationEngine.Execute(BuildSourceModel(), options);
+            MigrationResult secondDryRun = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath, _scenePath },
+                new[] { _scriptPath });
+            MigrationResult second = MigrationEngine.Execute(BuildSourceModel(), options, secondDryRun.Plan);
             Assert.That(second.Succeeded, Is.True, string.Join("\n", second.Errors));
 
             Assert.That(LocalizationEditorSettings.GetLocales().Count(), Is.EqualTo(localeCount));
@@ -336,19 +402,29 @@ namespace LocSuite.I2Migrator.Editor.Tests
             EditorUtility.SetDirty(table);
             AssetDatabase.SaveAssets();
 
-            MigrationResult preserved = MigrationEngine.Execute(BuildSourceModel(), options);
+            MigrationResult preservedDryRun = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath, _scenePath },
+                new[] { _scriptPath });
+            MigrationResult preserved = MigrationEngine.Execute(BuildSourceModel(), options, preservedDryRun.Plan);
             Assert.That(preserved.Succeeded, Is.True, string.Join("\n", preserved.Errors));
             Assert.That(GetTable("UI", "en").GetEntry("Menu/Title").Value, Is.EqualTo("Manual editor correction"));
 
             options.PreserveExistingEntriesOnRerun = false;
-            MigrationResult overwritten = MigrationEngine.Execute(BuildSourceModel(), options);
+            MigrationResult overwriteDryRun = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath, _scenePath },
+                new[] { _scriptPath });
+            MigrationResult overwritten = MigrationEngine.Execute(BuildSourceModel(), options, overwriteDryRun.Plan);
             Assert.That(overwritten.Succeeded, Is.True, string.Join("\n", overwritten.Errors));
             Assert.That(GetTable("UI", "en").GetEntry("Menu/Title").Value, Is.EqualTo("Title"));
             Assert.That(GetTable("UI", "en").GetEntry("Menu/Title").GetMetadatas<Comment>().Count, Is.EqualTo(1));
         }
 
         [Test]
-        public void Execute_RemoveI2ComponentsAfterMigration_RemovesMissingScripts()
+        public void Execute_RemoveI2ComponentsAfterMigration_RemovesOnlyMigratedMissingScripts()
         {
             MigrationOptions options = CreateOptions();
             options.RemoveI2ComponentsAfterMigration = true;
@@ -369,7 +445,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 missingCount += GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(child.gameObject);
             }
 
-            Assert.That(missingCount, Is.EqualTo(0));
+            Assert.That(missingCount, Is.EqualTo(3), "Sprite/orphan I2 components that were skipped for manual review must remain intact.");
         }
 
         [Test]
@@ -413,6 +489,294 @@ namespace LocSuite.I2Migrator.Editor.Tests
             AssertCategory(result.Plan, ManualReviewCategory.NestedParameter);
             AssertCategory(result.Plan, ManualReviewCategory.UnsupportedTermType);
             AssertCategory(result.Plan, ManualReviewCategory.UnmappedLanguageCode);
+        }
+
+        [Test]
+        public void RunDryRun_ConfiguredProjectIsReadOnlyAndWorksWithoutActiveSettings()
+        {
+            MigrationOptions options = CreateOptions();
+            MigrationResult initialDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, new[] { _scriptPath });
+            MigrationResult initial = MigrationEngine.Execute(BuildSourceModel(), options, initialDry.Plan);
+            Assert.That(initial.Succeeded, Is.True, string.Join("\n", initial.Errors));
+
+            Dictionary<string, byte[]> beforeAssets = SnapshotFiles(FullPath(_tempRoot + "/Generated"));
+            string editorBuildSettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "ProjectSettings/EditorBuildSettings.asset");
+            byte[] editorBuildSettingsBefore = File.ReadAllBytes(editorBuildSettingsPath);
+            object settingsBefore = LocalizationEditorSettings.ActiveLocalizationSettings;
+
+            MigrationResult configuredDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, new[] { _scriptPath });
+            Assert.That(configuredDry.Succeeded, Is.True);
+            Assert.That(LocalizationEditorSettings.ActiveLocalizationSettings, Is.SameAs(settingsBefore));
+            Assert.That(File.ReadAllBytes(editorBuildSettingsPath), Is.EqualTo(editorBuildSettingsBefore).AsCollection);
+            AssertFileSnapshotsEqual(beforeAssets, SnapshotFiles(FullPath(_tempRoot + "/Generated")));
+
+            LocalizationEditorSettings.ActiveLocalizationSettings = null;
+            MigrationResult noSettingsDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, new[] { _scriptPath });
+            Assert.That(noSettingsDry.Plan.Tables.Any(table => table.TableName == "UI" && table.Action == TableActionKind.Reuse), Is.True);
+            Assert.That(noSettingsDry.Plan.Entries.Any(entry => entry.TableName == "UI" && entry.EntryKey == "Menu/Title" && entry.Action != EntryActionKind.Add), Is.True);
+        }
+
+        [Test]
+        public void Execute_PreservesSkippedOrphanAndUnrelatedMissingScriptsSurgically()
+        {
+            string keepPath = CreateSurgicalPrefab("SurgicalKeep.prefab", 9300);
+            string removePath = CreateSurgicalPrefab("SurgicalRemove.prefab", 9600);
+
+            MigrationOptions keepOptions = CreateOptions();
+            keepOptions.ScanCSharpScripts = false;
+            MigrationResult keepDry = MigrationEngine.RunDryRun(BuildSourceModel(), keepOptions, new[] { keepPath }, null);
+            MigrationResult keep = MigrationEngine.Execute(BuildSourceModel(), keepOptions, keepDry.Plan);
+            Assert.That(keep.Succeeded, Is.True, string.Join("\n", keep.Errors));
+            string keepYaml = File.ReadAllText(FullPath(keepPath));
+            Assert.That(keepYaml.Contains("--- !u!114 &9301"), Is.True);
+            Assert.That(keepYaml.Contains("--- !u!114 &9302"), Is.True);
+            Assert.That(keepYaml.Contains("--- !u!114 &9303"), Is.True);
+
+            MigrationOptions removeOptions = CreateOptions();
+            removeOptions.ScanCSharpScripts = false;
+            removeOptions.RemoveI2ComponentsAfterMigration = true;
+            MigrationResult removeDry = MigrationEngine.RunDryRun(BuildSourceModel(), removeOptions, new[] { removePath }, null);
+            MigrationResult remove = MigrationEngine.Execute(BuildSourceModel(), removeOptions, removeDry.Plan);
+            Assert.That(remove.Succeeded, Is.True, string.Join("\n", remove.Errors));
+            string removeYaml = File.ReadAllText(FullPath(removePath));
+            Assert.That(removeYaml.Contains("--- !u!114 &9601"), Is.False, "Only the migrated I2 document may be removed.");
+            Assert.That(removeYaml.Contains("--- !u!114 &9602"), Is.True, "Skipped orphan I2 must remain.");
+            Assert.That(removeYaml.Contains("--- !u!114 &9603"), Is.True, "Unrelated missing script must remain.");
+        }
+
+        [Test]
+        public void Execute_NullPlanDriftedOptionsAndDirtyOpenSceneFailBeforeWritingAssets()
+        {
+            MigrationOptions options = CreateOptions();
+            MigrationResult missingPlan = MigrationEngine.Execute(BuildSourceModel(), options);
+            Assert.That(missingPlan.Succeeded, Is.False);
+            Assert.That(missingPlan.Errors[0], Does.Contain("reviewed dry-run MigrationPlan is required"));
+            Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
+
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath, _scenePath }, new[] { _scriptPath });
+            MigrationOptions driftedOptions = CreateOptions();
+            driftedOptions.DefaultTableName = "Drifted";
+            MigrationResult drifted = MigrationEngine.Execute(BuildSourceModel(), driftedOptions, dry.Plan);
+            Assert.That(drifted.Succeeded, Is.False);
+            Assert.That(drifted.Errors[0], Does.Contain("options changed after the dry-run preview"));
+            Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
+
+            Scene scene = EditorSceneManager.OpenScene(_scenePath, OpenSceneMode.Single);
+            try
+            {
+                new GameObject("Unsaved Dirt");
+                EditorSceneManager.MarkSceneDirty(scene);
+                Assert.That(SceneManager.GetSceneAt(0).isDirty, Is.True);
+                MigrationResult dirtyScene = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+                Assert.That(dirtyScene.Succeeded, Is.False);
+                Assert.That(dirtyScene.Errors[0], Does.Contain("Save or discard unsaved changes"));
+                Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        [Test]
+        public void Execute_PreservesEntryCreatedAfterPreviewWhenPreserveRerunIsEnabled()
+        {
+            MigrationOptions options = CreateOptions();
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, new[] { _scriptPath });
+            List<string> created = new List<string>();
+            LocaleProvisioner.EnsureLocalizationSettings(options, created);
+            List<Locale> locales = LocaleProvisioner.ProvisionLocales(dry.Plan, options, created);
+            string tablesDirectory = _tempRoot + "/Generated/Tables";
+            Directory.CreateDirectory(FullPath(tablesDirectory));
+            AssetDatabase.Refresh();
+            StringTableCollection collection = LocalizationEditorSettings.CreateStringTableCollection("UI", tablesDirectory, locales);
+            StringTable table = collection.GetTable(new LocaleIdentifier("en")) as StringTable;
+            if (table == null)
+            {
+                table = collection.AddNewTable(new LocaleIdentifier("en")) as StringTable;
+            }
+
+            table.AddEntry("Menu/Title", "Created after preview");
+            EditorUtility.SetDirty(table);
+            EditorUtility.SetDirty(collection.SharedData);
+            AssetDatabase.SaveAssets();
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            Assert.That(GetTable("UI", "en").GetEntry("Menu/Title").Value, Is.EqualTo("Created after preview"));
+            Assert.That(result.ManualReviewItems.Any(item => item.Severity == ManualReviewSeverity.Warning && item.Details.Contains("created after the preview")), Is.True);
+        }
+
+        [Test]
+        public void ScanAndExecute_ResolveSameNamedSiblingsAndNeverLoseDuplicateI2Components()
+        {
+            string prefabPath = CreateDuplicateSiblingPrefab();
+            MigrationOptions options = CreateOptions();
+            options.ScanCSharpScripts = false;
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { prefabPath }, null);
+
+            List<PlannedComponentAction> components = dry.Plan.Components.Where(component => component.AssetPath == prefabPath).ToList();
+            Assert.That(components.Count, Is.EqualTo(4), "Both I2 components on the multi-component object must survive scan deduplication.");
+            Assert.That(components.Select(component => component.ComponentFileId).Distinct().Count(), Is.EqualTo(4));
+            Assert.That(components.All(component => component.ComponentFileId != 0 && component.GameObjectFileId != 0), Is.True);
+            Assert.That(components.Any(component => component.HasAmbiguousTarget && component.Action == ComponentActionKind.SkipManualReview), Is.True,
+                string.Join(" | ", components.Select(component => component.ComponentFileId + ":" + component.TargetComponentType + ":" + component.Action + ":amb=" + component.HasAmbiguousTarget + ":path=" + component.HierarchyIndexPath)));
+            Assert.That(components.Count(component => component.Action == ComponentActionKind.Migrate), Is.EqualTo(2));
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            Transform first = prefab.transform.GetChild(0);
+            Transform second = prefab.transform.GetChild(1);
+            Assert.That(first.GetComponent<LocalizeStringEvent>().StringReference.TableEntryReference.Key, Is.EqualTo("Menu/Title"));
+            Assert.That(second.GetComponent<LocalizeStringEvent>().StringReference.TableEntryReference.Key, Is.EqualTo("Menu/Subtitle"));
+            Transform multi = prefab.transform.GetChild(2);
+            Assert.That(multi.GetComponent<LocalizeStringEvent>(), Is.Null, "Colliding duplicate I2 components must be skipped instead of overwriting one another.");
+        }
+
+        [Test]
+        public void Execute_RepairsWrongLocalizerAndRuntimeOnlyListenerThenRemovesI2OnLaterPass()
+        {
+            string prefabPath = CreateRepairPrefab();
+            MigrationOptions options = CreateOptions();
+            options.ScanCSharpScripts = false;
+            MigrationResult dry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { prefabPath }, null);
+            PlannedComponentAction action = dry.Plan.Components.Single(component => component.AssetPath == prefabPath);
+            Assert.That(action.HasExistingLocalizer, Is.True);
+            Assert.That(action.ExistingListenerMatchesTarget, Is.False);
+            Assert.That(action.Action, Is.EqualTo(ComponentActionKind.Migrate));
+
+            MigrationResult repaired = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+            Assert.That(repaired.Succeeded, Is.True, string.Join("\n", repaired.Errors));
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            Text text = prefab.GetComponentInChildren<Text>();
+            LocalizeStringEvent localizer = text.GetComponent<LocalizeStringEvent>();
+            Assert.That(localizer.StringReference.TableEntryReference.Key, Is.EqualTo("Menu/Title"));
+            AssertPersistentStringListener(localizer, text);
+            Assert.That(File.ReadAllText(FullPath(prefabPath)).Contains("--- !u!114 &9501"), Is.True);
+
+            options.RemoveI2ComponentsAfterMigration = true;
+            MigrationResult cleanupDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { prefabPath }, null);
+            MigrationResult cleanup = MigrationEngine.Execute(BuildSourceModel(), options, cleanupDry.Plan);
+            Assert.That(cleanup.Succeeded, Is.True, string.Join("\n", cleanup.Errors));
+            Assert.That(File.ReadAllText(FullPath(prefabPath)).Contains("--- !u!114 &9501"), Is.False);
+        }
+
+        [Test]
+        public void Execute_SkipsUnresolvedSpriteButMigratesSpriteWhenAssetTableEntryExists()
+        {
+            MigrationOptions options = CreateOptions();
+            options.ScanCSharpScripts = false;
+            MigrationResult unresolvedDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath }, null);
+            Assert.That(unresolvedDry.Plan.Components.Any(component =>
+                component.PrimaryTerm == "Sprites/Icon" && component.Action == ComponentActionKind.SkipManualReview), Is.True);
+            MigrationResult unresolved = MigrationEngine.Execute(BuildSourceModel(), options, unresolvedDry.Plan);
+            Assert.That(unresolved.Succeeded, Is.True, string.Join("\n", unresolved.Errors));
+            GameObject image = FindChild(AssetDatabase.LoadAssetAtPath<GameObject>(_prefabPath).transform, "MigrationTarget/Icon").gameObject;
+            Assert.That(image.GetComponent<LocalizeSpriteEvent>(), Is.Null);
+
+            CreateSpriteAssetTable(options, unresolvedDry.Plan);
+            MigrationResult resolvedDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, new[] { _prefabPath, _scenePath }, null);
+            Assert.That(resolvedDry.Plan.Components.Any(component =>
+                component.PrimaryTerm == "Sprites/Icon" && component.Action == ComponentActionKind.Migrate), Is.True);
+            MigrationResult resolved = MigrationEngine.Execute(BuildSourceModel(), options, resolvedDry.Plan);
+            Assert.That(resolved.Succeeded, Is.True, string.Join("\n", resolved.Errors));
+
+            image = FindChild(AssetDatabase.LoadAssetAtPath<GameObject>(_prefabPath).transform, "MigrationTarget/Icon").gameObject;
+            LocalizeSpriteEvent imageLocalizer = image.GetComponent<LocalizeSpriteEvent>();
+            Assert.NotNull(imageLocalizer);
+            AssertPersistentSpriteListener(imageLocalizer, image.GetComponent<Image>());
+
+            Scene scene = EditorSceneManager.OpenScene(_scenePath, OpenSceneMode.Single);
+            try
+            {
+                GameObject background = FindChildInScene(scene, "SceneRoot/Background");
+                Assert.NotNull(background.GetComponent<LocalizeSpriteEvent>());
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        [Test]
+        public void LoadSources_PreservesCallerPrecedenceAndPathOverloadsReturnStructuredMissingFileErrors()
+        {
+            string zPath = _tempRoot + "/Z.csv";
+            string aPath = _tempRoot + "/A.csv";
+            File.WriteAllText(FullPath(zPath), "Key,Type,Desc,English [en]\nUI/Menu/Title,Text,,Z wins\n");
+            File.WriteAllText(FullPath(aPath), "Key,Type,Desc,English [en]\nUI/Menu/Title,Text,,A loses\n");
+
+            I2SourceModel merged = MigrationEngine.LoadSources(new[] { zPath, aPath, zPath });
+            I2TermEntry term;
+            Assert.That(merged.TryGetTerm("UI/Menu/Title", out term), Is.True);
+            Assert.That(term.GetTranslation(0), Is.EqualTo("Z wins"));
+            Assert.That(merged.SourcePaths, Is.EqualTo(new[] { zPath, aPath }).AsCollection);
+
+            string missingPath = _tempRoot + "/Missing.csv";
+            MigrationOptions options = CreateOptions();
+            MigrationResult dry = MigrationEngine.RunDryRun(new[] { missingPath }, options);
+            Assert.That(dry.Succeeded, Is.False);
+            Assert.That(dry.Errors[0], Does.Contain(missingPath));
+            MigrationResult execute = MigrationEngine.Execute(new[] { missingPath }, options, new MigrationPlan());
+            Assert.That(execute.Succeeded, Is.False);
+            Assert.That(execute.Errors[0], Does.Contain(missingPath));
+        }
+
+        [Test]
+        public void Execute_ReusesExistingLocaleAssetCaseInsensitivelyWithoutCreatingDuplicate()
+        {
+            Locale existing = Locale.CreateLocale(new LocaleIdentifier("en-US"));
+            AssetDatabase.CreateAsset(existing, _tempRoot + "/en-US.asset");
+            AssetDatabase.SaveAssets();
+
+            I2SourceModel model = new I2SourceModel { SourceName = "CaseLocales", SourceKind = I2SourceKind.Csv };
+            model.Languages.Add(new I2LanguageEntry { Name = "English (US)", Code = "en-us" });
+            model.Terms.Add(new I2TermEntry
+            {
+                Term = "UI/Menu/Title",
+                TermType = I2TermType.Text,
+                HasExplicitTermType = true,
+                Translations = new List<string> { "Title" },
+                Flags = new List<byte> { 0 }
+            });
+
+            MigrationOptions options = CreateOptions();
+            options.ScanScenesAndPrefabs = false;
+            options.ScanCSharpScripts = false;
+            MigrationResult dry = MigrationEngine.RunDryRun(model, options);
+            Assert.That(dry.Plan.Locales[0].Action, Is.EqualTo(LocaleActionKind.Reuse));
+            MigrationResult result = MigrationEngine.Execute(model, options, dry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+
+            string[] localeGuids = AssetDatabase.FindAssets("t:Locale", new[] { _tempRoot });
+            List<Locale> locales = localeGuids.Select(guid => AssetDatabase.LoadAssetAtPath<Locale>(AssetDatabase.GUIDToAssetPath(guid))).Where(locale => locale != null).ToList();
+            Assert.That(locales.Count(locale => string.Equals(locale.Identifier.Code, "en-US", StringComparison.OrdinalIgnoreCase)), Is.EqualTo(1));
+            Assert.That(File.Exists(FullPath(_tempRoot + "/Generated/Locales/en-us.asset")), Is.False);
+        }
+
+        [Test]
+        public void Execute_DescriptionOnlyEditUpdatesExistingCommentInPlace()
+        {
+            MigrationOptions options = CreateOptions();
+            options.PreserveExistingEntriesOnRerun = false;
+            MigrationResult initialDry = MigrationEngine.RunDryRun(BuildSourceModel(), options, null, null);
+            Assert.That(MigrationEngine.Execute(BuildSourceModel(), options, initialDry.Plan).Succeeded, Is.True);
+
+            I2SourceModel edited = BuildSourceModel();
+            I2TermEntry score;
+            Assert.That(edited.TryGetTerm("UI/HUD/Score", out score), Is.True);
+            score.Description = "Updated score description";
+            MigrationResult editedDry = MigrationEngine.RunDryRun(edited, options, null, null);
+            PlannedEntryAction planned = editedDry.Plan.Entries.First(entry => entry.EntryKey == "HUD/Score" && entry.LocaleCode == "en");
+            Assert.That(planned.Action, Is.EqualTo(EntryActionKind.Update));
+
+            MigrationResult result = MigrationEngine.Execute(edited, options, editedDry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            StringTableEntry entry = GetTable("UI", "en").GetEntry("HUD/Score");
+            IList<Comment> comments = entry.GetMetadatas<Comment>();
+            Assert.That(comments.Count, Is.EqualTo(1));
+            Assert.That(comments[0].CommentText, Is.EqualTo("Updated score description"));
         }
 
         private MigrationOptions CreateOptions()
@@ -547,6 +911,187 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 new InjectionSpec("Background", 9201, "Sprites/Background", string.Empty, false)
             });
             AssetDatabase.ImportAsset(_scenePath, ImportAssetOptions.ForceUpdate);
+        }
+
+        private static Dictionary<string, byte[]> SnapshotFiles(string directory)
+        {
+            Dictionary<string, byte[]> snapshot = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            if (!Directory.Exists(directory))
+            {
+                return snapshot;
+            }
+
+            foreach (string file in Directory.GetFiles(directory, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                snapshot[file.Substring(directory.Length).Replace('\\', '/')] = File.ReadAllBytes(file);
+            }
+
+            return snapshot;
+        }
+
+        private static void AssertFileSnapshotsEqual(Dictionary<string, byte[]> expected, Dictionary<string, byte[]> actual)
+        {
+            Assert.That(actual.Keys.OrderBy(key => key, StringComparer.Ordinal), Is.EqualTo(expected.Keys.OrderBy(key => key, StringComparer.Ordinal)).AsCollection);
+            foreach (KeyValuePair<string, byte[]> pair in expected)
+            {
+                Assert.That(actual[pair.Key], Is.EqualTo(pair.Value).AsCollection, pair.Key);
+            }
+        }
+
+        private string CreateSurgicalPrefab(string fileName, int baseFileId)
+        {
+            string path = _tempRoot + "/" + fileName;
+            GameObject root = new GameObject("Root");
+            try
+            {
+                CreateChild<Text>(root.transform, "Target");
+                CreateChild<Transform>(root.transform, "Orphan");
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+
+            InjectI2Components(path, new[]
+            {
+                new InjectionSpec("Target", baseFileId + 1, "UI/Menu/Title", string.Empty, false),
+                new InjectionSpec("Orphan", baseFileId + 2, "UI/Orphan/Text", string.Empty, false)
+            });
+            InjectMissingScriptDocument(path, "Orphan", baseFileId + 3);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            return path;
+        }
+
+        private static void InjectMissingScriptDocument(string assetPath, string objectName, int componentFileId)
+        {
+            string fullPath = FullPath(assetPath);
+            string yaml = File.ReadAllText(fullPath);
+            string gameObjectFileId = FindGameObjectFileId(yaml, objectName);
+            Assert.NotNull(gameObjectFileId);
+            string documentPattern = "(?ms)^--- !u!1 &" + Regex.Escape(gameObjectFileId) + "\\r?\\n.*?(?=^--- !u!|\\z)";
+            Match document = Regex.Match(yaml, documentPattern);
+            string updatedDocument = Regex.Replace(
+                document.Value,
+                "(?m)^(  m_Component:\\r?\\n)",
+                "$1  - component: {fileID: " + componentFileId + "}\n");
+            yaml = yaml.Substring(0, document.Index) + updatedDocument + yaml.Substring(document.Index + document.Length);
+            yaml +=
+                "--- !u!114 &" + componentFileId + "\n" +
+                "MonoBehaviour:\n" +
+                "  m_ObjectHideFlags: 0\n" +
+                "  m_CorrespondingSourceObject: {fileID: 0}\n" +
+                "  m_PrefabInstance: {fileID: 0}\n" +
+                "  m_PrefabAsset: {fileID: 0}\n" +
+                "  m_GameObject: {fileID: " + gameObjectFileId + "}\n" +
+                "  m_Enabled: 1\n" +
+                "  m_EditorHideFlags: 0\n" +
+                "  m_Script: {fileID: 11500000, guid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, type: 3}\n" +
+                "  m_Name:\n" +
+                "  m_EditorClassIdentifier:\n";
+            File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
+        }
+
+        private string CreateDuplicateSiblingPrefab()
+        {
+            string path = _tempRoot + "/DuplicateSiblings.prefab";
+            GameObject root = new GameObject("Root");
+            try
+            {
+                CreateChild<Text>(root.transform, "First");
+                CreateChild<Text>(root.transform, "Second");
+                GameObject multi = CreateChild<Text>(root.transform, "Multi").gameObject;
+                multi.AddComponent<SpriteRenderer>();
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+
+            InjectI2Components(path, new[]
+            {
+                new InjectionSpec("First", 9701, "UI/Menu/Title", string.Empty, false),
+                new InjectionSpec("Second", 9702, "UI/Menu/Subtitle", string.Empty, false),
+                new InjectionSpec("Multi", 9703, "UI/Menu/Title", string.Empty, false),
+                new InjectionSpec("Multi", 9704, "UI/Menu/Subtitle", string.Empty, false)
+            });
+            string fullPath = FullPath(path);
+            string yaml = File.ReadAllText(fullPath);
+            yaml = Regex.Replace(yaml, "(?m)^  m_Name: First$", "  m_Name: Item", RegexOptions.Multiline);
+            yaml = Regex.Replace(yaml, "(?m)^  m_Name: Second$", "  m_Name: Item", RegexOptions.Multiline);
+            File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            return path;
+        }
+
+        private string CreateRepairPrefab()
+        {
+            string path = _tempRoot + "/Repair.prefab";
+            GameObject root = new GameObject("Root");
+            try
+            {
+                CreateChild<Text>(root.transform, "Target");
+                PrefabUtility.SaveAsPrefabAsset(root, path);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+
+            GameObject prefabRoot = PrefabUtility.LoadPrefabContents(path);
+            try
+            {
+                Text text = prefabRoot.GetComponentInChildren<Text>();
+                LocalizeStringEvent localizer = text.gameObject.AddComponent<LocalizeStringEvent>();
+                localizer.StringReference.SetReference("UI", "Wrong/Key");
+                System.Reflection.MethodInfo textSetter = typeof(Text).GetMethod(
+                    "set_text",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+                UnityAction<string> callback = (UnityAction<string>)Delegate.CreateDelegate(typeof(UnityAction<string>), text, textSetter);
+                UnityEventTools.AddPersistentListener(localizer.OnUpdateString, callback);
+                localizer.OnUpdateString.SetPersistentListenerState(0, UnityEventCallState.EditorAndRuntime);
+                PrefabUtility.SaveAsPrefabAsset(prefabRoot, path);
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(prefabRoot);
+            }
+
+            string repairYamlPath = FullPath(path);
+            string repairYaml = File.ReadAllText(repairYamlPath);
+            int callStateIndex = repairYaml.IndexOf("m_CallState: 1", StringComparison.Ordinal);
+            Assert.That(callStateIndex, Is.GreaterThanOrEqualTo(0), "The repair fixture must contain a serialized persistent listener.");
+            repairYaml = repairYaml.Substring(0, callStateIndex) + "m_CallState: 2" + repairYaml.Substring(callStateIndex + "m_CallState: 1".Length);
+            File.WriteAllText(repairYamlPath, repairYaml, new UTF8Encoding(false));
+
+            InjectI2Components(path, new[]
+            {
+                new InjectionSpec("Target", 9501, "UI/Menu/Title", string.Empty, false)
+            });
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            return path;
+        }
+
+        private void CreateSpriteAssetTable(MigrationOptions options, MigrationPlan plan)
+        {
+            List<string> created = new List<string>();
+            LocaleProvisioner.EnsureLocalizationSettings(options, created);
+            List<Locale> locales = LocaleProvisioner.ProvisionLocales(plan, options, created);
+            string assetDirectory = _tempRoot + "/Generated/AssetTables";
+            Directory.CreateDirectory(FullPath(assetDirectory));
+            AssetDatabase.Refresh();
+
+            Texture2D texture = new Texture2D(1, 1);
+            texture.SetPixel(0, 0, Color.white);
+            texture.Apply();
+            AssetDatabase.CreateAsset(texture, assetDirectory + "/IconSource.asset");
+            AssetTableCollection collection = LocalizationEditorSettings.CreateAssetTableCollection("Sprites", assetDirectory, locales);
+            LocaleIdentifier english = new LocaleIdentifier("en");
+            collection.AddAssetToTable(english, "Icon", texture);
+            collection.AddAssetToTable(english, "Background", texture);
+            EditorUtility.SetDirty(collection.SharedData);
+            AssetDatabase.SaveAssets();
         }
 
         private static T CreateChild<T>(Transform parent, string name) where T : Component
@@ -756,6 +1301,29 @@ namespace LocSuite.I2Migrator.Editor.Tests
             {
                 File.Delete(fullPath);
             }
+        }
+
+        private static bool BytesEqual(byte[] left, byte[] right)
+        {
+            if (ReferenceEquals(left, right))
+            {
+                return true;
+            }
+
+            if (left == null || right == null || left.Length != right.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < left.Length; i++)
+            {
+                if (left[i] != right[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static string FullPath(string projectRelativePath)

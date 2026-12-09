@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -24,6 +25,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
     /// </summary>
     public static class ComponentMigrator
     {
+        private const string DirtySceneMessage =
+            "Save or discard unsaved changes in open scenes before migrating scene assets.";
+
         public static void MigrateComponents(
             MigrationPlan plan,
             MigrationOptions options,
@@ -39,6 +43,8 @@ namespace LocSuite.I2Migrator.Editor.Execution
             modifiedComponents = 0;
             MigrationOptions effectiveOptions = options ?? new MigrationOptions();
             Dictionary<string, List<PlannedComponentAction>> byAsset = GroupActions(plan);
+            ThrowIfSceneMigrationHasDirtyOpenScene(byAsset);
+
             List<string> assetPaths = new List<string>(byAsset.Keys);
             assetPaths.Sort(StringComparer.Ordinal);
 
@@ -81,6 +87,34 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return grouped;
         }
 
+        private static void ThrowIfSceneMigrationHasDirtyOpenScene(
+            Dictionary<string, List<PlannedComponentAction>> byAsset)
+        {
+            bool touchesScene = false;
+            foreach (KeyValuePair<string, List<PlannedComponentAction>> pair in byAsset)
+            {
+                if (pair.Key.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) && pair.Value.Count > 0)
+                {
+                    touchesScene = true;
+                    break;
+                }
+            }
+
+            if (!touchesScene)
+            {
+                return;
+            }
+
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (scene.IsValid() && scene.isDirty)
+                {
+                    throw new InvalidOperationException(DirtySceneMessage);
+                }
+            }
+        }
+
         private static void MigratePrefab(
             string assetPath,
             List<PlannedComponentAction> actions,
@@ -96,31 +130,48 @@ namespace LocSuite.I2Migrator.Editor.Execution
             {
                 root = PrefabUtility.LoadPrefabContents(assetPath);
                 bool changed = false;
+                HashSet<long> removedI2FileIds = new HashSet<long>();
+                List<GameObject> roots = new List<GameObject> { root };
+
                 for (int i = 0; i < actions.Count; i++)
                 {
-                    if (MigrateOnObject(root, actions[i], options, assetPath, runtimeReviewItems))
+                    bool migrationSucceeded;
+                    bool actionChanged = MigrateActionOnRoots(
+                        roots,
+                        actions[i],
+                        options,
+                        assetPath,
+                        originalYaml,
+                        runtimeReviewItems,
+                        out migrationSucceeded);
+
+                    if (migrationSucceeded &&
+                        options.RemoveI2ComponentsAfterMigration &&
+                        actions[i] != null &&
+                        actions[i].ScanSource == ComponentScanSource.YamlFallback &&
+                        actions[i].ComponentFileId != 0)
+                    {
+                        removedI2FileIds.Add(actions[i].ComponentFileId);
+                        actionChanged = true;
+                    }
+
+                    if (actionChanged)
                     {
                         changed = true;
                         modifiedComponents++;
                     }
                 }
 
-                // Unity refuses SaveAsPrefabAsset while any missing script slot exists. Remove
-                // those slots for the save itself; when preservation is requested, the exact
-                // original YAML documents are restored into the saved prefab afterwards.
-                if (RemoveMissingScriptsRecursive(root))
-                {
-                    changed = true;
-                }
-
                 if (changed)
                 {
+                    // Unity refuses SaveAsPrefabAsset while any missing-script slot exists.
+                    // They are removed only for the in-memory save; every original missing-script
+                    // YAML document is reinserted below except the exact migrated I2 components
+                    // that the caller explicitly asked to remove.
+                    RemoveMissingScriptsRecursive(root);
                     PrefabUtility.SaveAsPrefabAsset(root, assetPath);
                     AddUnique(mutatedAssets, assetPath);
-                    if (!options.RemoveI2ComponentsAfterMigration)
-                    {
-                        ReinsertYamlMissingScripts(assetPath, originalYaml, actions);
-                    }
+                    ReinsertYamlMissingScripts(assetPath, originalYaml, removedI2FileIds);
                 }
             }
             finally
@@ -152,108 +203,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return removed;
         }
 
-        private static void ReinsertYamlMissingScripts(
-            string assetPath,
-            string originalYaml,
-            List<PlannedComponentAction> actions)
-        {
-            if (string.IsNullOrEmpty(originalYaml))
-            {
-                return;
-            }
-
-            string fullPath = ToFullPath(assetPath);
-            if (!File.Exists(fullPath))
-            {
-                return;
-            }
-
-            string updatedYaml = File.ReadAllText(fullPath);
-            StringBuilder additions = new StringBuilder();
-            HashSet<long> inserted = new HashSet<long>();
-            bool changed = false;
-
-            for (int i = 0; i < actions.Count; i++)
-            {
-                PlannedComponentAction action = actions[i];
-                if (action == null ||
-                    action.ScanSource != ComponentScanSource.YamlFallback ||
-                    action.ComponentFileId == 0 ||
-                    !inserted.Add(action.ComponentFileId))
-                {
-                    continue;
-                }
-
-                string documentPattern = "(?ms)^--- !u!114 &" + action.ComponentFileId + "\\r?\\n.*?(?=^--- !u!|\\z)";
-                Match missingDocument = Regex.Match(originalYaml, documentPattern);
-                if (!missingDocument.Success)
-                {
-                    continue;
-                }
-
-                Match gameObjectReference = Regex.Match(
-                    missingDocument.Value,
-                    "m_GameObject:\\s*\\{fileID:\\s*(?<id>-?\\d+)\\}");
-                if (!gameObjectReference.Success)
-                {
-                    continue;
-                }
-
-                string gameObjectId = gameObjectReference.Groups["id"].Value;
-                string gameObjectPattern = "(?ms)^--- !u!1 &" + Regex.Escape(gameObjectId) + "\\r?\\n.*?(?=^--- !u!|\\z)";
-                Match gameObjectDocument = Regex.Match(updatedYaml, gameObjectPattern);
-                if (!gameObjectDocument.Success)
-                {
-                    continue;
-                }
-
-                string reference = "  - component: {fileID: " + action.ComponentFileId + "}";
-                string updatedGameObject = gameObjectDocument.Value;
-                if (updatedGameObject.IndexOf(reference, StringComparison.Ordinal) < 0)
-                {
-                    updatedGameObject = Regex.Replace(
-                        updatedGameObject,
-                        "(?m)^(  m_Component:\\r?\\n)",
-                        "$1" + reference + "\n",
-                        RegexOptions.Multiline);
-                }
-
-                updatedYaml = updatedYaml.Substring(0, gameObjectDocument.Index) +
-                              updatedGameObject +
-                              updatedYaml.Substring(gameObjectDocument.Index + gameObjectDocument.Length);
-                additions.Append(missingDocument.Value);
-                if (!missingDocument.Value.EndsWith("\n", StringComparison.Ordinal))
-                {
-                    additions.Append('\n');
-                }
-
-                changed = true;
-            }
-
-            if (!changed)
-            {
-                return;
-            }
-
-            if (!updatedYaml.EndsWith("\n", StringComparison.Ordinal))
-            {
-                updatedYaml += "\n";
-            }
-
-            File.WriteAllText(fullPath, updatedYaml + additions.ToString(), new UTF8Encoding(false));
-            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-        }
-
-        private static string ToFullPath(string assetPath)
-        {
-            if (Path.IsPathRooted(assetPath))
-            {
-                return Path.GetFullPath(assetPath);
-            }
-
-            return Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), assetPath));
-        }
-
         private static void MigrateScene(
             string assetPath,
             List<PlannedComponentAction> actions,
@@ -265,20 +214,36 @@ namespace LocSuite.I2Migrator.Editor.Execution
             SceneSetup[] originalSetup = EditorSceneManager.GetSceneManagerSetup();
             Scene scene = new Scene();
             bool changed = false;
+            HashSet<long> removedYamlComponentIds = new HashSet<long>();
+            string fullPath = ToFullPath(assetPath);
+            string originalYaml = File.Exists(fullPath) ? File.ReadAllText(fullPath) : string.Empty;
+
             try
             {
                 scene = EditorSceneManager.OpenScene(assetPath, OpenSceneMode.Single);
-                GameObject[] roots = scene.GetRootGameObjects();
+                GameObject[] sceneRoots = scene.GetRootGameObjects();
+                List<GameObject> roots = new List<GameObject>(sceneRoots);
+
                 for (int i = 0; i < actions.Count; i++)
                 {
-                    bool actionChanged = false;
-                    for (int rootIndex = 0; rootIndex < roots.Length; rootIndex++)
+                    bool migrationSucceeded;
+                    bool actionChanged = MigrateActionOnRoots(
+                        roots,
+                        actions[i],
+                        options,
+                        assetPath,
+                        originalYaml,
+                        runtimeReviewItems,
+                        out migrationSucceeded);
+
+                    if (migrationSucceeded &&
+                        options.RemoveI2ComponentsAfterMigration &&
+                        actions[i] != null &&
+                        actions[i].ScanSource == ComponentScanSource.YamlFallback &&
+                        actions[i].ComponentFileId != 0)
                     {
-                        if (MigrateOnObject(roots[rootIndex], actions[i], options, assetPath, runtimeReviewItems))
-                        {
-                            actionChanged = true;
-                            break;
-                        }
+                        removedYamlComponentIds.Add(actions[i].ComponentFileId);
+                        actionChanged = true;
                     }
 
                     if (actionChanged)
@@ -290,8 +255,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
                 if (changed)
                 {
+                    // SaveScene preserves unrelated missing scripts by itself. Only after this
+                    // save do we remove the exact YAML documents for migrated missing I2 scripts.
                     EditorSceneManager.SaveScene(scene);
                     AddUnique(mutatedAssets, assetPath);
+                    if (removedYamlComponentIds.Count > 0)
+                    {
+                        RemoveYamlMonoBehaviourDocuments(assetPath, removedYamlComponentIds);
+                    }
                 }
             }
             finally
@@ -307,35 +278,28 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
         }
 
-        private static bool MigrateOnObject(
-            GameObject searchRoot,
+        private static bool MigrateActionOnRoots(
+            IList<GameObject> roots,
             PlannedComponentAction action,
             MigrationOptions options,
             string assetPath,
-            List<ManualReviewItem> runtimeReviewItems)
+            string originalYaml,
+            List<ManualReviewItem> runtimeReviewItems,
+            out bool migrationSucceeded)
         {
-            if (searchRoot == null || action == null)
+            migrationSucceeded = false;
+            if (roots == null || roots.Count == 0 || action == null)
             {
                 return false;
             }
 
-            GameObject targetObject = FindByHierarchyPath(searchRoot.transform, action.HierarchyPath);
+            GameObject targetObject = ResolveTargetObject(roots, action, assetPath, runtimeReviewItems);
             if (targetObject == null)
             {
-                runtimeReviewItems?.Add(new ManualReviewItem(
-                    ManualReviewCategory.MissingComponentTarget,
-                    ManualReviewSeverity.Warning,
-                    assetPath,
-                    action.HierarchyPath,
-                    action.PrimaryTerm,
-                    string.Empty,
-                    action.HierarchyPath,
-                    "Check whether the object was renamed or removed before rerunning the migration.",
-                    "The object recorded by the scan was not found while applying the migration."));
                 return false;
             }
 
-            Component target = ResolveTargetComponent(targetObject, action.TargetComponentType);
+            Component target = ResolveTargetComponent(targetObject, action, originalYaml);
             if (target == null)
             {
                 runtimeReviewItems?.Add(new ManualReviewItem(
@@ -347,21 +311,40 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     string.Empty,
                     action.TargetComponentType.ToString(),
                     "Add the expected text or sprite target component, then rerun the migration.",
-                    "The scanned target component was not present when the migration was applied."));
+                    "The scanned target component was not present or could not be matched unambiguously when the migration was applied."));
                 return false;
             }
 
             bool changed = false;
             if (action.TargetLocalizerType == LocalizerComponentKind.LocalizeSpriteEvent)
             {
-                changed = MigrateSpriteTarget(targetObject, target, action);
+                LocalizeSpriteEvent localizer;
+                changed = MigrateSpriteTarget(targetObject, target, action, out localizer);
+                migrationSucceeded = IsSpriteLocalizerWired(localizer, target, action);
             }
             else if (action.TargetLocalizerType == LocalizerComponentKind.LocalizeStringEvent)
             {
-                changed = MigrateStringTarget(targetObject, target, action);
+                LocalizeStringEvent localizer;
+                changed = MigrateStringTarget(targetObject, target, action, out localizer);
+                migrationSucceeded = IsStringLocalizerWired(localizer, target, action);
             }
 
-            changed = HandleI2Components(targetObject, options, assetPath, action, runtimeReviewItems) || changed;
+            if (!migrationSucceeded)
+            {
+                runtimeReviewItems?.Add(new ManualReviewItem(
+                    ManualReviewCategory.MissingComponentTarget,
+                    ManualReviewSeverity.Warning,
+                    assetPath,
+                    action.HierarchyPath,
+                    action.PrimaryTerm,
+                    string.Empty,
+                    action.TargetTableName + "/" + action.TargetEntryKey,
+                    "Inspect the localizer reference and its persistent listener before removing the I2 component.",
+                    "The replacement localizer could not be verified as wired to the scanned target, so the I2 component was left untouched."));
+                return changed;
+            }
+
+            changed = HandleI2Components(targetObject, options, assetPath, originalYaml, action, runtimeReviewItems) || changed;
             if (changed)
             {
                 EditorUtility.SetDirty(targetObject);
@@ -370,9 +353,183 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return changed;
         }
 
-        private static bool MigrateStringTarget(GameObject owner, Component target, PlannedComponentAction action)
+        private static GameObject ResolveTargetObject(
+            IList<GameObject> roots,
+            PlannedComponentAction action,
+            string assetPath,
+            List<ManualReviewItem> runtimeReviewItems)
         {
-            LocalizeStringEvent localizer = owner.GetComponent<LocalizeStringEvent>();
+            GameObject byIndex = FindByHierarchyIndexPath(roots, action.HierarchyIndexPath);
+            if (byIndex != null)
+            {
+                return byIndex;
+            }
+
+            List<GameObject> matches = new List<GameObject>();
+            if (!string.IsNullOrEmpty(action.HierarchyPath))
+            {
+                for (int i = 0; i < roots.Count; i++)
+                {
+                    CollectByHierarchyPath(roots[i].transform, action.HierarchyPath, matches);
+                }
+            }
+
+            if (matches.Count == 1)
+            {
+                return matches[0];
+            }
+
+            if (matches.Count > 1)
+            {
+                runtimeReviewItems?.Add(new ManualReviewItem(
+                    ManualReviewCategory.MissingComponentTarget,
+                    ManualReviewSeverity.Warning,
+                    assetPath,
+                    action.HierarchyPath,
+                    action.PrimaryTerm,
+                    string.Empty,
+                    action.HierarchyPath,
+                    "Use the structural sibling-index path or rename the duplicate objects, then rebuild the plan.",
+                    "Multiple sibling GameObjects share this hierarchy path and the structural index path did not resolve, so the migration skipped the object instead of guessing."));
+                return null;
+            }
+
+            runtimeReviewItems?.Add(new ManualReviewItem(
+                ManualReviewCategory.MissingComponentTarget,
+                ManualReviewSeverity.Warning,
+                assetPath,
+                action.HierarchyPath,
+                action.PrimaryTerm,
+                string.Empty,
+                action.HierarchyPath,
+                "Check whether the object was renamed or removed before rerunning the migration.",
+                "The object recorded by the scan was not found while applying the migration."));
+            return null;
+        }
+
+        private static GameObject FindByHierarchyIndexPath(IList<GameObject> roots, string hierarchyIndexPath)
+        {
+            if (roots == null || string.IsNullOrEmpty(hierarchyIndexPath))
+            {
+                return null;
+            }
+
+            string[] parts = hierarchyIndexPath.Split('/');
+            if (parts.Length == 0)
+            {
+                return null;
+            }
+
+            int rootIndex;
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out rootIndex) ||
+                rootIndex < 0 ||
+                rootIndex >= roots.Count)
+            {
+                return null;
+            }
+
+            Transform current = roots[rootIndex] != null ? roots[rootIndex].transform : null;
+            if (current == null)
+            {
+                return null;
+            }
+
+            for (int i = 1; i < parts.Length; i++)
+            {
+                int childIndex;
+                if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out childIndex) ||
+                    childIndex < 0 ||
+                    childIndex >= current.childCount)
+                {
+                    return null;
+                }
+
+                current = current.GetChild(childIndex);
+            }
+
+            return current.gameObject;
+        }
+
+        private static void CollectByHierarchyPath(Transform current, string hierarchyPath, List<GameObject> matches)
+        {
+            if (current == null)
+            {
+                return;
+            }
+
+            if (string.Equals(BuildHierarchyPath(current), hierarchyPath, StringComparison.Ordinal))
+            {
+                matches.Add(current.gameObject);
+            }
+
+            for (int i = 0; i < current.childCount; i++)
+            {
+                CollectByHierarchyPath(current.GetChild(i), hierarchyPath, matches);
+            }
+        }
+
+        private static Component ResolveTargetComponent(
+            GameObject targetObject,
+            PlannedComponentAction action,
+            string originalYaml)
+        {
+            Component[] components = targetObject.GetComponents<Component>();
+            if (action.TargetComponentFileId != 0)
+            {
+                Component direct = null;
+                int directCount = 0;
+                for (int i = 0; i < components.Length; i++)
+                {
+                    if (components[i] != null &&
+                        GetPersistentFileId(components[i]) == action.TargetComponentFileId &&
+                        ClassifyTargetComponent(components[i]) == action.TargetComponentType)
+                    {
+                        direct = components[i];
+                        directCount++;
+                    }
+                }
+
+                if (directCount == 1)
+                {
+                    return direct;
+                }
+
+                int yamlSlot;
+                if (TryGetYamlComponentSlot(
+                        originalYaml,
+                        action.GameObjectFileId,
+                        action.TargetComponentFileId,
+                        out yamlSlot) &&
+                    yamlSlot >= 0 &&
+                    yamlSlot < components.Length &&
+                    components[yamlSlot] != null &&
+                    ClassifyTargetComponent(components[yamlSlot]) == action.TargetComponentType)
+                {
+                    return components[yamlSlot];
+                }
+            }
+
+            Component fallback = null;
+            int fallbackCount = 0;
+            for (int i = 0; i < components.Length; i++)
+            {
+                if (components[i] != null && ClassifyTargetComponent(components[i]) == action.TargetComponentType)
+                {
+                    fallback = components[i];
+                    fallbackCount++;
+                }
+            }
+
+            return fallbackCount == 1 ? fallback : null;
+        }
+
+        private static bool MigrateStringTarget(
+            GameObject owner,
+            Component target,
+            PlannedComponentAction action,
+            out LocalizeStringEvent localizer)
+        {
+            localizer = owner.GetComponent<LocalizeStringEvent>();
             bool changed = false;
             if (localizer == null)
             {
@@ -380,15 +537,29 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 changed = true;
             }
 
-            localizer.StringReference.SetReference(action.TargetTableName, action.TargetEntryKey);
+            if (!string.Equals(GetStringReferenceTable(localizer), action.TargetTableName, StringComparison.Ordinal) ||
+                !string.Equals(GetStringReferenceKey(localizer), action.TargetEntryKey, StringComparison.Ordinal))
+            {
+                localizer.StringReference.SetReference(action.TargetTableName, action.TargetEntryKey);
+                changed = true;
+            }
+
             changed = WireStringListener(localizer, target) || changed;
-            EditorUtility.SetDirty(localizer);
+            if (changed)
+            {
+                EditorUtility.SetDirty(localizer);
+            }
+
             return changed;
         }
 
-        private static bool MigrateSpriteTarget(GameObject owner, Component target, PlannedComponentAction action)
+        private static bool MigrateSpriteTarget(
+            GameObject owner,
+            Component target,
+            PlannedComponentAction action,
+            out LocalizeSpriteEvent localizer)
         {
-            LocalizeSpriteEvent localizer = owner.GetComponent<LocalizeSpriteEvent>();
+            localizer = owner.GetComponent<LocalizeSpriteEvent>();
             bool changed = false;
             if (localizer == null)
             {
@@ -396,10 +567,70 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 changed = true;
             }
 
-            localizer.AssetReference.SetReference(action.TargetTableName, action.TargetEntryKey);
+            if (!string.Equals(GetAssetReferenceTable(localizer), action.TargetTableName, StringComparison.Ordinal) ||
+                !string.Equals(GetAssetReferenceKey(localizer), action.TargetEntryKey, StringComparison.Ordinal))
+            {
+                localizer.AssetReference.SetReference(action.TargetTableName, action.TargetEntryKey);
+                changed = true;
+            }
+
             changed = WireSpriteListener(localizer, target) || changed;
-            EditorUtility.SetDirty(localizer);
+            if (changed)
+            {
+                EditorUtility.SetDirty(localizer);
+            }
+
             return changed;
+        }
+
+        private static string GetStringReferenceTable(LocalizeStringEvent localizer)
+        {
+            return localizer == null || localizer.StringReference == null
+                ? string.Empty
+                : localizer.StringReference.TableReference.TableCollectionName ?? string.Empty;
+        }
+
+        private static string GetStringReferenceKey(LocalizeStringEvent localizer)
+        {
+            return localizer == null || localizer.StringReference == null
+                ? string.Empty
+                : localizer.StringReference.TableEntryReference.Key ?? string.Empty;
+        }
+
+        private static string GetAssetReferenceTable(LocalizeSpriteEvent localizer)
+        {
+            return localizer == null || localizer.AssetReference == null
+                ? string.Empty
+                : localizer.AssetReference.TableReference.TableCollectionName ?? string.Empty;
+        }
+
+        private static string GetAssetReferenceKey(LocalizeSpriteEvent localizer)
+        {
+            return localizer == null || localizer.AssetReference == null
+                ? string.Empty
+                : localizer.AssetReference.TableEntryReference.Key ?? string.Empty;
+        }
+
+        private static bool IsStringLocalizerWired(
+            LocalizeStringEvent localizer,
+            Component target,
+            PlannedComponentAction action)
+        {
+            return localizer != null &&
+                   string.Equals(GetStringReferenceTable(localizer), action.TargetTableName, StringComparison.Ordinal) &&
+                   string.Equals(GetStringReferenceKey(localizer), action.TargetEntryKey, StringComparison.Ordinal) &&
+                   HasPersistentListener(localizer.OnUpdateString, target, "set_text", true);
+        }
+
+        private static bool IsSpriteLocalizerWired(
+            LocalizeSpriteEvent localizer,
+            Component target,
+            PlannedComponentAction action)
+        {
+            return localizer != null &&
+                   string.Equals(GetAssetReferenceTable(localizer), action.TargetTableName, StringComparison.Ordinal) &&
+                   string.Equals(GetAssetReferenceKey(localizer), action.TargetEntryKey, StringComparison.Ordinal) &&
+                   HasPersistentListener(localizer.OnUpdateAsset, target, "set_sprite", true);
         }
 
         private static bool WireStringListener(LocalizeStringEvent localizer, Component target)
@@ -409,10 +640,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return false;
             }
 
-            if (HasPersistentListener(localizer.OnUpdateString, target, "set_text"))
+            if (HasPersistentListener(localizer.OnUpdateString, target, "set_text", false))
             {
-                EnsureListenerState(localizer.OnUpdateString, target, "set_text");
-                return false;
+                return EnsureListenerState(localizer.OnUpdateString, target, "set_text");
             }
 
             MethodInfo setter = target.GetType().GetMethod("set_text", BindingFlags.Instance | BindingFlags.Public);
@@ -440,10 +670,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return false;
             }
 
-            if (HasPersistentListener(localizer.OnUpdateAsset, target, "set_sprite"))
+            if (HasPersistentListener(localizer.OnUpdateAsset, target, "set_sprite", false))
             {
-                EnsureListenerState(localizer.OnUpdateAsset, target, "set_sprite");
-                return false;
+                return EnsureListenerState(localizer.OnUpdateAsset, target, "set_sprite");
             }
 
             MethodInfo setter = target.GetType().GetMethod("set_sprite", BindingFlags.Instance | BindingFlags.Public);
@@ -464,12 +693,18 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return true;
         }
 
-        private static bool HasPersistentListener(UnityEventBase unityEvent, UnityEngine.Object target, string methodName)
+        private static bool HasPersistentListener(
+            UnityEventBase unityEvent,
+            UnityEngine.Object target,
+            string methodName,
+            bool requireEditorAndRuntime)
         {
             for (int i = 0; i < unityEvent.GetPersistentEventCount(); i++)
             {
                 if (unityEvent.GetPersistentTarget(i) == target &&
-                    string.Equals(unityEvent.GetPersistentMethodName(i), methodName, StringComparison.Ordinal))
+                    string.Equals(unityEvent.GetPersistentMethodName(i), methodName, StringComparison.Ordinal) &&
+                    (!requireEditorAndRuntime ||
+                     unityEvent.GetPersistentListenerState(i) == UnityEventCallState.EditorAndRuntime))
                 {
                     return true;
                 }
@@ -478,72 +713,68 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return false;
         }
 
-        private static void EnsureListenerState(UnityEventBase unityEvent, UnityEngine.Object target, string methodName)
+        private static bool EnsureListenerState(UnityEventBase unityEvent, UnityEngine.Object target, string methodName)
         {
+            bool changed = false;
             for (int i = 0; i < unityEvent.GetPersistentEventCount(); i++)
             {
                 if (unityEvent.GetPersistentTarget(i) == target &&
-                    string.Equals(unityEvent.GetPersistentMethodName(i), methodName, StringComparison.Ordinal))
+                    string.Equals(unityEvent.GetPersistentMethodName(i), methodName, StringComparison.Ordinal) &&
+                    unityEvent.GetPersistentListenerState(i) != UnityEventCallState.EditorAndRuntime)
                 {
                     unityEvent.SetPersistentListenerState(i, UnityEventCallState.EditorAndRuntime);
+                    changed = true;
                 }
             }
+
+            return changed;
         }
 
         private static bool HandleI2Components(
             GameObject targetObject,
             MigrationOptions options,
             string assetPath,
+            string originalYaml,
             PlannedComponentAction action,
             List<ManualReviewItem> runtimeReviewItems)
         {
+            Component i2Component = ResolveI2Component(targetObject, action, originalYaml);
             bool changed = false;
-            Component[] components = targetObject.GetComponents<Component>();
-            bool sawMissingScript = false;
-            bool sawI2Component = false;
-
-            for (int i = 0; i < components.Length; i++)
-            {
-                Component component = components[i];
-                if (component == null)
-                {
-                    sawMissingScript = true;
-                    sawI2Component = true;
-                    continue;
-                }
-
-                if (!HasI2SerializedShape(component))
-                {
-                    continue;
-                }
-
-                sawI2Component = true;
-                if (options.RemoveI2ComponentsAfterMigration)
-                {
-                    UnityEngine.Object.DestroyImmediate(component, true);
-                    changed = true;
-                }
-                else
-                {
-                    Behaviour behaviour = component as Behaviour;
-                    if (behaviour != null && behaviour.enabled)
-                    {
-                        behaviour.enabled = false;
-                        EditorUtility.SetDirty(behaviour);
-                        changed = true;
-                    }
-                }
-            }
 
             if (options.RemoveI2ComponentsAfterMigration)
             {
-                int removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(targetObject);
-                if (removed > 0)
+                if (i2Component != null)
                 {
+                    UnityEngine.Object.DestroyImmediate(i2Component, true);
+                    changed = true;
+                }
+
+                if (action.ScanSource == ComponentScanSource.YamlFallback && action.ComponentFileId != 0)
+                {
+                    // Missing-script MonoBehaviours cannot be destroyed through the object model.
+                    // The caller removes this exact YAML document after a successful save.
+                    return true;
+                }
+
+                if (i2Component == null)
+                {
+                    AddUnresolvedI2Review(runtimeReviewItems, assetPath, action);
+                }
+
+                return changed;
+            }
+
+            if (i2Component != null)
+            {
+                Behaviour behaviour = i2Component as Behaviour;
+                if (behaviour != null && behaviour.enabled)
+                {
+                    behaviour.enabled = false;
+                    EditorUtility.SetDirty(behaviour);
                     changed = true;
                 }
             }
-            else if (sawMissingScript && sawI2Component)
+            else if (action.ScanSource == ComponentScanSource.YamlFallback)
             {
                 runtimeReviewItems?.Add(new ManualReviewItem(
                     ManualReviewCategory.YamlParseFallback,
@@ -556,8 +787,110 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     "Keep the missing I2 script until verification is complete, then rerun with removal enabled.",
                     "Missing I2 script kept intact because RemoveI2ComponentsAfterMigration is false."));
             }
+            else
+            {
+                AddUnresolvedI2Review(runtimeReviewItems, assetPath, action);
+            }
 
             return changed;
+        }
+
+        private static void AddUnresolvedI2Review(
+            List<ManualReviewItem> runtimeReviewItems,
+            string assetPath,
+            PlannedComponentAction action)
+        {
+            runtimeReviewItems?.Add(new ManualReviewItem(
+                ManualReviewCategory.YamlParseFallback,
+                ManualReviewSeverity.Warning,
+                assetPath,
+                action.HierarchyPath,
+                action.PrimaryTerm,
+                string.Empty,
+                action.PrimaryTerm,
+                "Inspect the object and remove the matching I2 component by hand if verification is complete.",
+                "The exact I2 component recorded by the scan could not be matched unambiguously, so no sibling component was removed or disabled."));
+        }
+
+        private static Component ResolveI2Component(
+            GameObject targetObject,
+            PlannedComponentAction action,
+            string originalYaml)
+        {
+            Component[] components = targetObject.GetComponents<Component>();
+            if (action.ComponentFileId != 0)
+            {
+                Component direct = null;
+                int directCount = 0;
+                for (int i = 0; i < components.Length; i++)
+                {
+                    if (components[i] != null &&
+                        GetPersistentFileId(components[i]) == action.ComponentFileId &&
+                        HasI2SerializedShape(components[i]))
+                    {
+                        direct = components[i];
+                        directCount++;
+                    }
+                }
+
+                if (directCount == 1)
+                {
+                    return direct;
+                }
+
+                int yamlSlot;
+                if (TryGetYamlComponentSlot(
+                        originalYaml,
+                        action.GameObjectFileId,
+                        action.ComponentFileId,
+                        out yamlSlot) &&
+                    yamlSlot >= 0 &&
+                    yamlSlot < components.Length &&
+                    components[yamlSlot] != null &&
+                    HasI2SerializedShape(components[yamlSlot]))
+                {
+                    return components[yamlSlot];
+                }
+            }
+
+            Component fallback = null;
+            int fallbackCount = 0;
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component component = components[i];
+                if (component == null || !HasI2SerializedShape(component))
+                {
+                    continue;
+                }
+
+                string term = ReadStringSerializedProperty(component, "mTerm");
+                if (!string.IsNullOrEmpty(action.PrimaryTerm) &&
+                    !string.Equals(term, action.PrimaryTerm, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                fallback = component;
+                fallbackCount++;
+            }
+
+            return fallbackCount == 1 ? fallback : null;
+        }
+
+        private static string ReadStringSerializedProperty(Component component, string propertyName)
+        {
+            try
+            {
+                SerializedObject serializedObject = new SerializedObject(component);
+                SerializedProperty property = serializedObject.FindProperty(propertyName);
+                return property != null && property.propertyType == SerializedPropertyType.String
+                    ? property.stringValue ?? string.Empty
+                    : string.Empty;
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
         }
 
         private static bool HasI2SerializedShape(Component component)
@@ -588,58 +921,29 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
         }
 
-        private static Component ResolveTargetComponent(GameObject targetObject, TargetComponentKind kind)
+        private static TargetComponentKind ClassifyTargetComponent(Component component)
         {
-            switch (kind)
+            if (component is TMP_Text)
             {
-                case TargetComponentKind.TmpText:
-                    return targetObject.GetComponent<TMP_Text>();
-                case TargetComponentKind.LegacyText:
-                    return targetObject.GetComponent<Text>();
-                case TargetComponentKind.UiImage:
-                    return targetObject.GetComponent<Image>();
-                case TargetComponentKind.SpriteRenderer:
-                    return targetObject.GetComponent<SpriteRenderer>();
-                default:
-                    return null;
-            }
-        }
-
-        private static GameObject FindByHierarchyPath(Transform root, string hierarchyPath)
-        {
-            if (root == null || string.IsNullOrEmpty(hierarchyPath))
-            {
-                return null;
+                return TargetComponentKind.TmpText;
             }
 
-            string rootPath = BuildHierarchyPath(root);
-            if (string.Equals(rootPath, hierarchyPath, StringComparison.Ordinal))
+            if (component is Text)
             {
-                return root.gameObject;
+                return TargetComponentKind.LegacyText;
             }
 
-            return FindRecursive(root, hierarchyPath);
-        }
-
-        private static GameObject FindRecursive(Transform current, string hierarchyPath)
-        {
-            for (int i = 0; i < current.childCount; i++)
+            if (component is Image)
             {
-                Transform child = current.GetChild(i);
-                string childPath = BuildHierarchyPath(child);
-                if (string.Equals(childPath, hierarchyPath, StringComparison.Ordinal))
-                {
-                    return child.gameObject;
-                }
-
-                GameObject nested = FindRecursive(child, hierarchyPath);
-                if (nested != null)
-                {
-                    return nested;
-                }
+                return TargetComponentKind.UiImage;
             }
 
-            return null;
+            if (component is SpriteRenderer)
+            {
+                return TargetComponentKind.SpriteRenderer;
+            }
+
+            return TargetComponentKind.Unknown;
         }
 
         private static string BuildHierarchyPath(Transform transform)
@@ -655,6 +959,396 @@ namespace LocSuite.I2Migrator.Editor.Execution
             return path;
         }
 
+        private static long GetPersistentFileId(UnityEngine.Object unityObject)
+        {
+            if (unityObject == null)
+            {
+                return 0;
+            }
+
+            string ignoredGuid;
+            long localId;
+            return AssetDatabase.TryGetGUIDAndLocalFileIdentifier(unityObject, out ignoredGuid, out localId)
+                ? localId
+                : 0;
+        }
+
+        private static void ReinsertYamlMissingScripts(
+            string assetPath,
+            string originalYaml,
+            HashSet<long> removedI2FileIds)
+        {
+            if (string.IsNullOrEmpty(originalYaml))
+            {
+                return;
+            }
+
+            string fullPath = ToFullPath(assetPath);
+            if (!File.Exists(fullPath))
+            {
+                return;
+            }
+
+            List<YamlDocumentInfo> originalDocuments = ParseYamlDocuments(originalYaml);
+            Dictionary<long, YamlDocumentInfo> originalById = new Dictionary<long, YamlDocumentInfo>();
+            for (int i = 0; i < originalDocuments.Count; i++)
+            {
+                if (!originalById.ContainsKey(originalDocuments[i].FileId))
+                {
+                    originalById.Add(originalDocuments[i].FileId, originalDocuments[i]);
+                }
+            }
+
+            List<YamlDocumentInfo> missingDocuments = CollectMissingScriptDocuments(originalDocuments);
+            if (missingDocuments.Count == 0)
+            {
+                return;
+            }
+
+            Dictionary<long, List<YamlDocumentInfo>> missingByGameObject = new Dictionary<long, List<YamlDocumentInfo>>();
+            List<long> gameObjectIds = new List<long>();
+            for (int i = 0; i < missingDocuments.Count; i++)
+            {
+                YamlDocumentInfo document = missingDocuments[i];
+                if (removedI2FileIds != null && removedI2FileIds.Contains(document.FileId))
+                {
+                    continue;
+                }
+
+                List<YamlDocumentInfo> list;
+                if (!missingByGameObject.TryGetValue(document.GameObjectFileId, out list))
+                {
+                    list = new List<YamlDocumentInfo>();
+                    missingByGameObject[document.GameObjectFileId] = list;
+                    gameObjectIds.Add(document.GameObjectFileId);
+                }
+
+                list.Add(document);
+            }
+
+            if (gameObjectIds.Count == 0)
+            {
+                return;
+            }
+
+            gameObjectIds.Sort();
+            string updatedYaml = File.ReadAllText(fullPath);
+            StringBuilder additions = new StringBuilder();
+            bool changed = false;
+
+            for (int i = 0; i < gameObjectIds.Count; i++)
+            {
+                long gameObjectId = gameObjectIds[i];
+                YamlDocumentInfo originalGameObject;
+                if (!originalById.TryGetValue(gameObjectId, out originalGameObject))
+                {
+                    continue;
+                }
+
+                List<long> originalOrder = ParseComponentOrder(originalGameObject.Body);
+                List<YamlDocumentInfo> documents = missingByGameObject[gameObjectId];
+                documents.Sort(delegate (YamlDocumentInfo left, YamlDocumentInfo right)
+                {
+                    return originalOrder.IndexOf(left.FileId).CompareTo(originalOrder.IndexOf(right.FileId));
+                });
+
+                List<long> insertIds = new List<long>();
+                for (int documentIndex = 0; documentIndex < documents.Count; documentIndex++)
+                {
+                    insertIds.Add(documents[documentIndex].FileId);
+                }
+
+                string nextYaml = InsertComponentReferences(updatedYaml, gameObjectId, originalOrder, insertIds);
+                if (!string.Equals(nextYaml, updatedYaml, StringComparison.Ordinal))
+                {
+                    updatedYaml = nextYaml;
+                    for (int documentIndex = 0; documentIndex < documents.Count; documentIndex++)
+                    {
+                        additions.Append(documents[documentIndex].Text);
+                        if (!documents[documentIndex].Text.EndsWith("\n", StringComparison.Ordinal))
+                        {
+                            additions.Append('\n');
+                        }
+                    }
+
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+
+            if (!updatedYaml.EndsWith("\n", StringComparison.Ordinal))
+            {
+                updatedYaml += "\n";
+            }
+
+            File.WriteAllText(fullPath, updatedYaml + additions.ToString(), new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+        }
+
+        private static List<YamlDocumentInfo> CollectMissingScriptDocuments(List<YamlDocumentInfo> documents)
+        {
+            List<YamlDocumentInfo> missing = new List<YamlDocumentInfo>();
+            for (int i = 0; i < documents.Count; i++)
+            {
+                YamlDocumentInfo document = documents[i];
+                if (document.ClassId != 114 || document.GameObjectFileId == 0)
+                {
+                    continue;
+                }
+
+                bool unresolved = string.IsNullOrEmpty(document.ScriptGuid) ||
+                                  string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath(document.ScriptGuid));
+                if (unresolved)
+                {
+                    missing.Add(document);
+                }
+            }
+
+            return missing;
+        }
+
+        private static string InsertComponentReferences(
+            string yaml,
+            long gameObjectId,
+            List<long> originalOrder,
+            List<long> insertIds)
+        {
+            if (string.IsNullOrEmpty(yaml) || insertIds == null || insertIds.Count == 0)
+            {
+                return yaml;
+            }
+
+            Match gameObjectDocument = FindYamlDocument(yaml, 1, gameObjectId);
+            if (!gameObjectDocument.Success)
+            {
+                return yaml;
+            }
+
+            Match componentBlock = Regex.Match(
+                gameObjectDocument.Value,
+                "(?ms)^  m_Component:\\r?\\n(?:  - component: \\{fileID: -?\\d+\\}\\r?\\n)*");
+            if (!componentBlock.Success)
+            {
+                return yaml;
+            }
+
+            List<long> mergedOrder = ParseComponentOrder(componentBlock.Value);
+            HashSet<long> insertSet = new HashSet<long>(insertIds);
+            for (int originalIndex = originalOrder.Count - 1; originalIndex >= 0; originalIndex--)
+            {
+                long fileId = originalOrder[originalIndex];
+                if (!insertSet.Contains(fileId) || mergedOrder.Contains(fileId))
+                {
+                    continue;
+                }
+
+                int insertIndex = mergedOrder.Count;
+                for (int following = originalIndex + 1; following < originalOrder.Count; following++)
+                {
+                    int followingIndex = mergedOrder.IndexOf(originalOrder[following]);
+                    if (followingIndex >= 0)
+                    {
+                        insertIndex = followingIndex;
+                        break;
+                    }
+                }
+
+                mergedOrder.Insert(insertIndex, fileId);
+            }
+
+            string newLine = gameObjectDocument.Value.IndexOf("\r\n", StringComparison.Ordinal) >= 0 ? "\r\n" : "\n";
+            StringBuilder replacement = new StringBuilder();
+            replacement.Append("  m_Component:").Append(newLine);
+            for (int i = 0; i < mergedOrder.Count; i++)
+            {
+                replacement.Append("  - component: {fileID: ")
+                    .Append(mergedOrder[i].ToString(CultureInfo.InvariantCulture))
+                    .Append("}").Append(newLine);
+            }
+
+            string updatedDocument = gameObjectDocument.Value.Substring(0, componentBlock.Index) +
+                                     replacement.ToString() +
+                                     gameObjectDocument.Value.Substring(componentBlock.Index + componentBlock.Length);
+            return yaml.Substring(0, gameObjectDocument.Index) +
+                   updatedDocument +
+                   yaml.Substring(gameObjectDocument.Index + gameObjectDocument.Length);
+        }
+
+        private static void RemoveYamlMonoBehaviourDocuments(string assetPath, HashSet<long> fileIds)
+        {
+            if (fileIds == null || fileIds.Count == 0)
+            {
+                return;
+            }
+
+            string fullPath = ToFullPath(assetPath);
+            if (!File.Exists(fullPath))
+            {
+                return;
+            }
+
+            string yaml = File.ReadAllText(fullPath);
+            bool changed = false;
+            List<long> ordered = new List<long>(fileIds);
+            ordered.Sort();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                long fileId = ordered[i];
+                Match document = FindYamlDocument(yaml, 114, fileId);
+                if (!document.Success)
+                {
+                    continue;
+                }
+
+                yaml = yaml.Substring(0, document.Index) + yaml.Substring(document.Index + document.Length);
+                string referencePattern = "(?m)^  - component: \\{fileID: " + Regex.Escape(fileId.ToString(CultureInfo.InvariantCulture)) + "\\}\\r?\\n";
+                yaml = Regex.Replace(yaml, referencePattern, string.Empty, RegexOptions.Multiline);
+                changed = true;
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+
+            File.WriteAllText(fullPath, yaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+        }
+
+        private static bool TryGetYamlComponentSlot(
+            string yaml,
+            long gameObjectFileId,
+            long componentFileId,
+            out int slot)
+        {
+            slot = -1;
+            if (string.IsNullOrEmpty(yaml) || gameObjectFileId == 0 || componentFileId == 0)
+            {
+                return false;
+            }
+
+            Match document = FindYamlDocument(yaml, 1, gameObjectFileId);
+            if (!document.Success)
+            {
+                return false;
+            }
+
+            List<long> order = ParseComponentOrder(document.Value);
+            slot = order.IndexOf(componentFileId);
+            return slot >= 0;
+        }
+
+        private static List<long> ParseComponentOrder(string gameObjectDocument)
+        {
+            List<long> order = new List<long>();
+            if (string.IsNullOrEmpty(gameObjectDocument))
+            {
+                return order;
+            }
+
+            MatchCollection matches = Regex.Matches(
+                gameObjectDocument,
+                "(?m)^  - component: \\{fileID: (?<id>-?\\d+)\\}");
+            for (int i = 0; i < matches.Count; i++)
+            {
+                long fileId;
+                if (long.TryParse(matches[i].Groups["id"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out fileId))
+                {
+                    order.Add(fileId);
+                }
+            }
+
+            return order;
+        }
+
+        private static List<YamlDocumentInfo> ParseYamlDocuments(string yaml)
+        {
+            List<YamlDocumentInfo> documents = new List<YamlDocumentInfo>();
+            if (string.IsNullOrEmpty(yaml))
+            {
+                return documents;
+            }
+
+            MatchCollection matches = Regex.Matches(
+                yaml,
+                "(?ms)^--- !u!(?<class>\\d+) &(?<id>-?\\d+)(?: stripped)?\\r?\\n(?<body>.*?)(?=^--- !u!|\\z)");
+            for (int i = 0; i < matches.Count; i++)
+            {
+                long classId;
+                long fileId;
+                if (!long.TryParse(matches[i].Groups["class"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out classId) ||
+                    !long.TryParse(matches[i].Groups["id"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out fileId))
+                {
+                    continue;
+                }
+
+                string body = matches[i].Groups["body"].Value;
+                documents.Add(new YamlDocumentInfo
+                {
+                    ClassId = classId,
+                    FileId = fileId,
+                    Body = body,
+                    Text = matches[i].Value,
+                    GameObjectFileId = ParseYamlFileId(body, "m_GameObject"),
+                    ScriptGuid = ParseScriptGuid(body)
+                });
+            }
+
+            return documents;
+        }
+
+        private static Match FindYamlDocument(string yaml, long classId, long fileId)
+        {
+            string pattern = "(?ms)^--- !u!" + classId.ToString(CultureInfo.InvariantCulture) +
+                             " &" + Regex.Escape(fileId.ToString(CultureInfo.InvariantCulture)) +
+                             "(?: stripped)?\\r?\\n.*?(?=^--- !u!|\\z)";
+            return Regex.Match(yaml, pattern);
+        }
+
+        private static long ParseYamlFileId(string body, string propertyName)
+        {
+            if (string.IsNullOrEmpty(body))
+            {
+                return 0;
+            }
+
+            Match match = Regex.Match(
+                body,
+                "(?m)^  " + Regex.Escape(propertyName) + ": \\{fileID: (?<id>-?\\d+)\\}");
+            long fileId;
+            return match.Success &&
+                   long.TryParse(match.Groups["id"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out fileId)
+                ? fileId
+                : 0;
+        }
+
+        private static string ParseScriptGuid(string body)
+        {
+            if (string.IsNullOrEmpty(body))
+            {
+                return string.Empty;
+            }
+
+            Match match = Regex.Match(
+                body,
+                "(?m)^  m_Script: \\{fileID: -?\\d+, guid: (?<guid>[0-9a-fA-F]+), type: \\d+\\}");
+            return match.Success ? match.Groups["guid"].Value : string.Empty;
+        }
+
+        private static string ToFullPath(string assetPath)
+        {
+            if (Path.IsPathRooted(assetPath))
+            {
+                return Path.GetFullPath(assetPath);
+            }
+
+            return Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), assetPath));
+        }
+
         private static void AddUnique(List<string> paths, string path)
         {
             if (paths == null || string.IsNullOrEmpty(path) || paths.Contains(path))
@@ -663,6 +1357,21 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             paths.Add(path);
+        }
+
+        private sealed class YamlDocumentInfo
+        {
+            public long ClassId { get; set; }
+
+            public long FileId { get; set; }
+
+            public long GameObjectFileId { get; set; }
+
+            public string ScriptGuid { get; set; } = string.Empty;
+
+            public string Body { get; set; } = string.Empty;
+
+            public string Text { get; set; } = string.Empty;
         }
     }
 }

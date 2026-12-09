@@ -6,6 +6,7 @@ using LocSuite.I2Migrator.Editor.Parsing;
 using LocSuite.I2Migrator.Editor.Scanning;
 using UnityEditor;
 using UnityEngine.Localization;
+using UnityEngine.SceneManagement;
 
 namespace LocSuite.I2Migrator.Editor.Execution
 {
@@ -15,6 +16,12 @@ namespace LocSuite.I2Migrator.Editor.Execution
     /// </summary>
     public static class MigrationEngine
     {
+        private const string ReviewedPlanRequiredMessage =
+            "A reviewed dry-run MigrationPlan is required before calling Execute. Run RunDryRun first.";
+
+        private const string DirtySceneMessage =
+            "Save or discard unsaved changes in open scenes before migrating scene assets.";
+
         public static I2SourceModel LoadSources(
             IEnumerable<string> sourcePaths,
             MigrationOptions options = null)
@@ -31,39 +38,73 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             List<string> ordered = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string sourcePath in sourcePaths)
             {
-                if (!string.IsNullOrEmpty(sourcePath) && !ordered.Contains(sourcePath))
+                if (string.IsNullOrEmpty(sourcePath))
+                {
+                    throw new ArgumentException("I2 source paths must not be empty.", nameof(sourcePaths));
+                }
+
+                if (seen.Add(sourcePath))
                 {
                     ordered.Add(sourcePath);
                 }
             }
 
-            ordered.Sort(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < ordered.Count; i++)
             {
                 string sourcePath = ordered[i];
+                if (!File.Exists(sourcePath))
+                {
+                    throw new FileNotFoundException("I2 source file not found: " + sourcePath, sourcePath);
+                }
+
                 string extension = Path.GetExtension(sourcePath);
-                if (string.Equals(extension, ".asset", StringComparison.OrdinalIgnoreCase) ||
+                bool supported =
+                    string.Equals(extension, ".asset", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(extension, ".unity", StringComparison.OrdinalIgnoreCase))
-                {
-                    List<I2SourceModel> models = I2YamlSourceParser.ParseAllFromFile(sourcePath);
-                    for (int modelIndex = 0; modelIndex < models.Count; modelIndex++)
-                    {
-                        merged.MergeFrom(models[modelIndex]);
-                    }
-                }
-                else if (string.Equals(extension, ".csv", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(extension, ".tsv", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase))
-                {
-                    merged.MergeFrom(I2CsvParser.ParseFromFile(sourcePath));
-                }
-                else
+                    string.Equals(extension, ".unity", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(extension, ".csv", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(extension, ".tsv", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
+
+                if (!supported)
                 {
                     merged.ParseWarnings.Add("Unsupported I2 source file type and was skipped: " + sourcePath);
+                    continue;
                 }
+
+                try
+                {
+                    if (string.Equals(extension, ".asset", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(extension, ".unity", StringComparison.OrdinalIgnoreCase))
+                    {
+                        List<I2SourceModel> models = I2YamlSourceParser.ParseAllFromFile(sourcePath);
+                        for (int modelIndex = 0; modelIndex < models.Count; modelIndex++)
+                        {
+                            merged.MergeFrom(models[modelIndex]);
+                        }
+                    }
+                    else
+                    {
+                        merged.MergeFrom(I2CsvParser.ParseFromFile(sourcePath));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to parse I2 source '" + sourcePath + "': " + ex.Message,
+                        ex);
+                }
+
+                merged.SourcePaths.Add(sourcePath);
+            }
+
+            if (merged.SourcePaths.Count > 0)
+            {
+                merged.SourcePath = merged.SourcePaths[0];
             }
 
             return merged;
@@ -90,12 +131,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 ScenePrefabScanResult scan = ScenePrefabScanner.ScanAssets(effectiveOptions, explicitAssetPaths);
                 components = scan.Components;
                 upstream.AddRange(scan.ManualReviewItems);
+                upstream.AddRange(ScannerWarningReviewItems(scan.Warnings));
             }
 
             if (effectiveOptions.ScanCSharpScripts)
             {
                 CSharpUsageScanResult usageScan = ScenePrefabScanner.ScanCSharpScripts(effectiveOptions, explicitScriptPaths);
                 usages = usageScan.Usages;
+                upstream.AddRange(ScannerWarningReviewItems(usageScan.Warnings));
             }
 
             MigrationPlan plan = MigrationPlanner.BuildPlan(
@@ -121,7 +164,19 @@ namespace LocSuite.I2Migrator.Editor.Execution
             IReadOnlyList<string> explicitAssetPaths = null,
             IReadOnlyList<string> explicitScriptPaths = null)
         {
-            return RunDryRun(LoadSources(sourcePaths, options), options, explicitAssetPaths, explicitScriptPaths);
+            try
+            {
+                return RunDryRun(LoadSources(sourcePaths, options), options, explicitAssetPaths, explicitScriptPaths);
+            }
+            catch (Exception ex)
+            {
+                return new MigrationResult
+                {
+                    DryRun = true,
+                    Succeeded = false,
+                    Errors = { ex.GetType().Name + ": " + ex.Message }
+                };
+            }
         }
 
         public static MigrationResult Execute(
@@ -137,23 +192,38 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             MigrationOptions effectiveOptions = options ?? new MigrationOptions();
-            MigrationPlan plan = precomputedPlan;
             MigrationResult result = new MigrationResult
             {
                 DryRun = false,
                 Succeeded = false
             };
 
+            if (precomputedPlan == null)
+            {
+                result.Errors.Add(ReviewedPlanRequiredMessage);
+                return result;
+            }
+
+            MigrationPlan plan = precomputedPlan;
+            result.Plan = plan;
+            result.ManualReviewItems = new List<ManualReviewItem>(plan.ManualReviewItems);
+
+            if (!MigrationPlanner.AreOptionsEquivalent(effectiveOptions, plan.OptionsSnapshot))
+            {
+                result.Errors.Add(
+                    "Migration options changed after the dry-run preview. Run RunDryRun again and review the new plan before applying it.");
+                return result;
+            }
+
+            if (PlanTouchesScenes(plan) && AnyOpenSceneIsDirty())
+            {
+                result.Errors.Add(DirtySceneMessage);
+                return result;
+            }
+
             try
             {
-                if (plan == null)
-                {
-                    MigrationResult dryRun = RunDryRun(model, effectiveOptions, explicitAssetPaths, explicitScriptPaths);
-                    plan = dryRun.Plan;
-                }
-
-                result.Plan = plan;
-                result.ManualReviewItems = new List<ManualReviewItem>(plan.ManualReviewItems);
+                List<ManualReviewItem> runtimeReviewItems = new List<ManualReviewItem>();
 
                 LocaleProvisioner.EnsureLocalizationSettings(effectiveOptions, result.CreatedLocaleAssets);
                 List<Locale> activeLocales = LocaleProvisioner.ProvisionLocales(
@@ -167,10 +237,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     effectiveOptions,
                     activeLocales,
                     result.CreatedTableAssets,
-                    out modifiedEntries);
+                    out modifiedEntries,
+                    runtimeReviewItems);
                 result.ModifiedEntries = modifiedEntries;
 
-                List<ManualReviewItem> runtimeReviewItems = new List<ManualReviewItem>();
                 int modifiedComponents;
                 ComponentMigrator.MigrateComponents(
                     plan,
@@ -189,12 +259,13 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
 
+                MigrationPlanner.RecalculateSummary(plan);
+                result.Succeeded = result.Errors.Count == 0;
+
                 if (!string.IsNullOrEmpty(effectiveOptions.ReportOutputDirectory))
                 {
                     ReportExporter.WriteReports(effectiveOptions.ReportOutputDirectory, plan, result);
                 }
-
-                result.Succeeded = result.Errors.Count == 0;
             }
             catch (Exception ex)
             {
@@ -212,12 +283,101 @@ namespace LocSuite.I2Migrator.Editor.Execution
             IReadOnlyList<string> explicitAssetPaths = null,
             IReadOnlyList<string> explicitScriptPaths = null)
         {
-            return Execute(
-                LoadSources(sourcePaths, options),
-                options,
-                precomputedPlan,
-                explicitAssetPaths,
-                explicitScriptPaths);
+            if (precomputedPlan == null)
+            {
+                return new MigrationResult
+                {
+                    DryRun = false,
+                    Succeeded = false,
+                    Errors = { ReviewedPlanRequiredMessage }
+                };
+            }
+
+            try
+            {
+                return Execute(
+                    LoadSources(sourcePaths, options),
+                    options,
+                    precomputedPlan,
+                    explicitAssetPaths,
+                    explicitScriptPaths);
+            }
+            catch (Exception ex)
+            {
+                return new MigrationResult
+                {
+                    DryRun = false,
+                    Succeeded = false,
+                    Plan = precomputedPlan,
+                    Errors = { ex.GetType().Name + ": " + ex.Message }
+                };
+            }
+        }
+
+        private static bool PlanTouchesScenes(MigrationPlan plan)
+        {
+            if (plan == null || plan.Components == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < plan.Components.Count; i++)
+            {
+                PlannedComponentAction action = plan.Components[i];
+                if (action != null &&
+                    !string.IsNullOrEmpty(action.AssetPath) &&
+                    action.AssetPath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool AnyOpenSceneIsDirty()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (scene.IsValid() && scene.isDirty)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static List<ManualReviewItem> ScannerWarningReviewItems(IReadOnlyList<string> warnings)
+        {
+            List<ManualReviewItem> items = new List<ManualReviewItem>();
+            if (warnings == null)
+            {
+                return items;
+            }
+
+            for (int i = 0; i < warnings.Count; i++)
+            {
+                string warning = warnings[i] ?? string.Empty;
+                if (warning.Length == 0)
+                {
+                    continue;
+                }
+
+                items.Add(new ManualReviewItem(
+                    ManualReviewCategory.YamlParseFallback,
+                    ManualReviewSeverity.Warning,
+                    string.Empty,
+                    string.Empty,
+                    string.Empty,
+                    string.Empty,
+                    warning,
+                    "Inspect the scanner warning before applying the migration.",
+                    "The scanner reported: " + warning));
+            }
+
+            return items;
         }
 
         private static List<ManualReviewItem> ParseWarningReviewItems(I2SourceModel model)
