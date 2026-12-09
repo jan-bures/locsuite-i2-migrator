@@ -1,0 +1,6 @@
+Key	Type	Desc	English [en]	French [fr]	German [de]
+UI/Menu/Play	Text	Primary action	Play	Jouer	Spielen
+Dialogue/Quoted	Text	"Field with a	tool tip and
+a newline"	"Tabs	and
+newlines"	"Guillemets « »"	"Anführungszeichen „“"
+UI/Tabbed	Text	Plain row	Value	Valeur	Wert
