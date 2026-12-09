@@ -45,7 +45,11 @@ The `6000.0` floor is the declared minimum; the tool is *verified* on the two Ed
 
 ## Status
 
-Release candidate v1.0.0 prep is tracked in milestone M4. The Editor window, headless CLI, and a 300-test NUnit EditMode suite are verified in batchmode on `6000.3.11f1` and `6000.6.8f1`. See [`docs/architecture.md`](docs/architecture.md) for the technical design.
+**v1.0.0 Release Candidate** — feature-complete and verified. See the [changelog](CHANGELOG.md), the [v1.0.0 release notes](docs/release/v1.0.0-release-notes.md), and the [getting-started guide](docs/getting-started.md) to install and run it.
+
+Verification: **304** NUnit EditMode tests with **0** failures and **0** warnings, plus headless CLI smoke runs, all in Unity batchmode on `6000.3.11f1` and `6000.6.8f1`. Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
+
+See [`docs/architecture.md`](docs/architecture.md) for the technical design.
 
 ## License
 
