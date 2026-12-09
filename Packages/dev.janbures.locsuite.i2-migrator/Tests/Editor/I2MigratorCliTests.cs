@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using LocSuite.I2Migrator.Editor.Batch;
 using LocSuite.I2Migrator.Editor.Execution;
 using LocSuite.I2Migrator.Editor.Model;
@@ -356,6 +357,34 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(AssetDatabase.IsValidFolder(generatedPath), Is.False,
                 "Dry run must not create output assets.");
             Assert.That(Directory.Exists(Path.Combine(_fullTempRoot, "Generated")), Is.False);
+        }
+
+        [Test]
+        public void Run_DryRun_LogsLocaleOriginalAndDetailsForPluralReview()
+        {
+            string pluralSourcePath = Path.Combine(Path.GetDirectoryName(_sourcePath), "plural.csv");
+            File.WriteAllText(
+                pluralSourcePath,
+                "Key,English [en]\nDialogue/AppleCount,{[COUNT]} [i2p_One] apple [i2p_Other] apples\n");
+
+            List<string> logs = new List<string>();
+            List<string> errors = new List<string>();
+
+            int exitCode = I2MigratorCli.Run(
+                BuildArgs("--source", pluralSourcePath),
+                logs.Add,
+                errors.Add);
+
+            Assert.That(exitCode, Is.EqualTo(0), string.Join("\n", errors));
+            Assert.That(errors, Is.Empty);
+
+            string pluralLine = logs.Single(line => line.Contains("PluralRule"));
+            StringAssert.Contains(" locale=en", pluralLine);
+            StringAssert.Contains(" original=\"{[COUNT]} [i2p_One] apple [i2p_Other] apples\"", pluralLine);
+            StringAssert.Contains(" details=", pluralLine);
+            StringAssert.Contains("`[i2p_Other]` has no documented I2 branch meaning", pluralLine);
+            Assert.That(pluralLine.Contains("\r"), Is.False);
+            Assert.That(pluralLine.Contains("\n"), Is.False);
         }
 
         [Test]

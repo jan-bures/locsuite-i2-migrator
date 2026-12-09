@@ -539,7 +539,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     }
                     // A plural tag marks the entry SkipManualReview and keeps the destination
                     // untouched, so only fully converted entries resolve a destination action.
-                    else if (!ApplyTextConversion(model, term, options, locale, entry, plan.ManualReviewItems))
+                    else if (!ApplyTextConversion(model, term, options, locale, languageIndex, entry, plan.ManualReviewItems))
                     {
                         entry.Action = DecideEntryAction(snapshot, options, entry);
                     }
@@ -550,7 +550,16 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     EntrySlotRecord previous;
                     if (slots.TryGetValue(slotKey, out previous))
                     {
-                        AddDuplicateDestinationReview(model, plan, previous, term.Term ?? string.Empty, entry);
+                        bool pluralHoldWins = previous.Entry.Action != EntryActionKind.SkipManualReview &&
+                                              entry.Action == EntryActionKind.SkipManualReview;
+                        AddDuplicateDestinationReview(
+                            model,
+                            plan,
+                            previous,
+                            term.Term ?? string.Empty,
+                            entry,
+                            pluralHoldWins);
+                        ApplyPluralHoldToCollidingSlot(previous, entry);
                     }
                     else
                     {
@@ -609,14 +618,18 @@ namespace LocSuite.I2Migrator.Editor.Execution
             I2TermEntry term,
             MigrationOptions options,
             PlannedLocaleAction locale,
+            int languageIndex,
             PlannedEntryAction entry,
             List<ManualReviewItem> reviews)
         {
+            string translationSourcePath = GetTranslationSourcePath(term, languageIndex) ??
+                                           model.SourcePath;
+
             ManualReviewItem pluralReview = I2ParameterConverter.TryCreatePluralReview(
                 entry.OriginalValue,
                 term.Term,
                 locale.ResolvedLocaleCode,
-                model.SourcePath);
+                translationSourcePath);
 
             if (pluralReview != null)
             {
@@ -638,7 +651,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 entry.OriginalValue,
                 term.Term,
                 locale.ResolvedLocaleCode,
-                model.SourcePath,
+                translationSourcePath,
                 false);
 
             entry.ConvertedValue = conversion.ConvertedText ?? string.Empty;
@@ -650,6 +663,20 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             return false;
+        }
+
+        private static string GetTranslationSourcePath(I2TermEntry term, int languageIndex)
+        {
+            if (term == null ||
+                term.TranslationSourcePaths == null ||
+                languageIndex < 0 ||
+                languageIndex >= term.TranslationSourcePaths.Count)
+            {
+                return null;
+            }
+
+            string sourcePath = term.TranslationSourcePaths[languageIndex];
+            return string.IsNullOrEmpty(sourcePath) ? null : sourcePath;
         }
 
         private static EntryActionKind DecideEntryAction(
@@ -698,12 +725,46 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 : EntryActionKind.Update;
         }
 
+        private static void ApplyPluralHoldToCollidingSlot(
+            EntrySlotRecord previous,
+            PlannedEntryAction incoming)
+        {
+            if (previous == null || previous.Entry == null || incoming == null)
+            {
+                return;
+            }
+
+            // A plural hold is authoritative for the destination slot no matter which I2
+            // language column supplied it. When two columns collapse to one Unity locale, the
+            // held plural text must stay in plan.Entries so dependent localizers are not wired
+            // to an entry that is still waiting for manual review.
+            if (previous.Entry.Action == EntryActionKind.SkipManualReview)
+            {
+                return;
+            }
+
+            if (incoming.Action != EntryActionKind.SkipManualReview)
+            {
+                return;
+            }
+
+            previous.Entry.Action = EntryActionKind.SkipManualReview;
+            previous.Entry.OriginalValue = incoming.OriginalValue;
+            previous.Entry.ConvertedValue = incoming.OriginalValue ?? string.Empty;
+            previous.Entry.IsSmart = false;
+            if (!string.IsNullOrEmpty(incoming.Description))
+            {
+                previous.Entry.Description = incoming.Description;
+            }
+        }
+
         private static void AddDuplicateDestinationReview(
             I2SourceModel model,
             MigrationPlan plan,
             EntrySlotRecord previous,
             string incomingSourceTerm,
-            PlannedEntryAction incoming)
+            PlannedEntryAction incoming,
+            bool pluralHoldWins = false)
         {
             bool differs =
                 !string.Equals(
@@ -727,7 +788,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 "Rename or remove one of the I2 terms that resolve to this table entry, then rebuild the plan.",
                 "I2 terms '" + previous.SourceTerm + "' and '" + incomingSourceTerm + "' both map to " +
                 "table '" + incoming.TableName + "', key '" + incoming.EntryKey + "', locale '" +
-                incoming.LocaleCode + "'. The first term was kept."));
+                incoming.LocaleCode + "'. " +
+                (pluralHoldWins
+                    ? "The plural entry was kept for manual review instead of writing either value."
+                    : "The first term was kept.")));
         }
 
         private static void BuildComponents(

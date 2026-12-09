@@ -302,6 +302,14 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 return false;
             }
 
+            if (!I2TermStillMatchesPlan(targetObject, action, assetPath, originalYaml, runtimeReviewItems))
+            {
+                // The I2 component's term changed on disk after the dry run. Wiring a localizer
+                // or removing the I2 component here would migrate the wrong text, so leave both
+                // sides untouched and report the drift for manual review.
+                return false;
+            }
+
             Component target = ResolveTargetComponent(targetObject, action, originalYaml);
             if (target == null)
             {
@@ -361,6 +369,167 @@ namespace LocSuite.I2Migrator.Editor.Execution
             }
 
             return changed;
+        }
+
+        private static bool I2TermStillMatchesPlan(
+            GameObject targetObject,
+            PlannedComponentAction action,
+            string assetPath,
+            string originalYaml,
+            List<ManualReviewItem> runtimeReviewItems)
+        {
+            if (action == null || action.ComponentFileId == 0)
+            {
+                // Without a component fileID the scanner only has a term match; there is no
+                // stable identity to re-check at apply time.
+                return true;
+            }
+
+            string currentTerm;
+            if (!TryReadCurrentI2Term(targetObject, action, originalYaml, out currentTerm))
+            {
+                // The exact component is no longer present. The exact-ID resolver below never
+                // falls back to a term-only match, so an unrelated sibling cannot be removed.
+                return true;
+            }
+
+            if (TermsMatch(currentTerm, action.PrimaryTerm))
+            {
+                return true;
+            }
+
+            runtimeReviewItems?.Add(new ManualReviewItem(
+                ManualReviewCategory.MissingComponentTarget,
+                ManualReviewSeverity.ActionRequired,
+                assetPath,
+                action.HierarchyPath,
+                action.PrimaryTerm,
+                string.Empty,
+                DescribeI2TermDrift(action, currentTerm),
+                "Rebuild the plan so the preview matches the current term, or restore the I2 term on disk.",
+                "The I2 component's term changed on disk after the preview (expected '" +
+                (action.PrimaryTerm ?? string.Empty) + "', found '" + (currentTerm ?? string.Empty) +
+                "'), so the component was left untouched and was neither wired nor removed."));
+            return false;
+        }
+
+        private static string DescribeI2TermDrift(PlannedComponentAction action, string currentTerm)
+        {
+            return "fileID " + action.ComponentFileId.ToString(CultureInfo.InvariantCulture) +
+                   ": expected '" + (action.PrimaryTerm ?? string.Empty) +
+                   "', found '" + (currentTerm ?? string.Empty) + "'";
+        }
+
+        private static bool TryReadCurrentI2Term(
+            GameObject targetObject,
+            PlannedComponentAction action,
+            string originalYaml,
+            out string currentTerm)
+        {
+            currentTerm = string.Empty;
+            Component liveComponent = ResolveI2ComponentByFileId(targetObject, action.ComponentFileId);
+            if (liveComponent != null)
+            {
+                currentTerm = ReadStringSerializedProperty(liveComponent, "mTerm");
+                return true;
+            }
+
+            return TryReadYamlI2Term(originalYaml, action.GameObjectFileId, action.ComponentFileId, out currentTerm);
+        }
+
+        private static Component ResolveI2ComponentByFileId(GameObject targetObject, long componentFileId)
+        {
+            if (targetObject == null || componentFileId == 0)
+            {
+                return null;
+            }
+
+            Component[] components = targetObject.GetComponents<Component>();
+            Component match = null;
+            int matchCount = 0;
+            for (int i = 0; i < components.Length; i++)
+            {
+                if (components[i] != null &&
+                    GetPersistentFileId(components[i]) == componentFileId &&
+                    HasI2SerializedShape(components[i]))
+                {
+                    match = components[i];
+                    matchCount++;
+                }
+            }
+
+            return matchCount == 1 ? match : null;
+        }
+
+        private static bool TryReadYamlI2Term(
+            string yaml,
+            long gameObjectFileId,
+            long componentFileId,
+            out string term)
+        {
+            term = string.Empty;
+            if (string.IsNullOrEmpty(yaml) || componentFileId == 0)
+            {
+                return false;
+            }
+
+            List<YamlDocumentInfo> documents = ParseYamlDocuments(yaml);
+            for (int i = 0; i < documents.Count; i++)
+            {
+                YamlDocumentInfo document = documents[i];
+                if (document.ClassId != 114 || document.FileId != componentFileId)
+                {
+                    continue;
+                }
+
+                if (gameObjectFileId != 0 &&
+                    document.GameObjectFileId != 0 &&
+                    document.GameObjectFileId != gameObjectFileId)
+                {
+                    continue;
+                }
+
+                Match match = Regex.Match(document.Body, "(?m)^  mTerm: (?<value>.*)$");
+                if (!match.Success)
+                {
+                    return false;
+                }
+
+                term = UnquoteYamlScalar(match.Groups["value"].Value.Trim());
+                return true;
+            }
+
+            return false;
+        }
+
+        private static string UnquoteYamlScalar(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length < 2)
+            {
+                return value ?? string.Empty;
+            }
+
+            if (value[0] == '\'' && value[value.Length - 1] == '\'')
+            {
+                return value.Substring(1, value.Length - 2).Replace("''", "'");
+            }
+
+            if (value[0] == '"' && value[value.Length - 1] == '"')
+            {
+                return value.Substring(1, value.Length - 2)
+                    .Replace("\\\"", "\"")
+                    .Replace("\\\\", "\\");
+            }
+
+            return value;
+        }
+
+        private static bool TermsMatch(string left, string right)
+        {
+            return string.Equals(
+                (left ?? string.Empty).Trim(),
+                (right ?? string.Empty).Trim(),
+                StringComparison.Ordinal);
         }
 
         private static GameObject ResolveTargetObject(

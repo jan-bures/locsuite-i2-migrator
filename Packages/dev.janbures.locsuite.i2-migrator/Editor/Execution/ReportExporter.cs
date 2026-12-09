@@ -113,7 +113,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             if (result != null)
             {
                 writer.Property("result");
-                WriteResult(writer, result);
+                WriteResult(writer, plan, result);
             }
 
             writer.EndObject();
@@ -331,6 +331,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             if (result != null)
             {
                 builder.Append("## Result\n\n");
+                builder.Append("- Status: ").Append(GetRunStatusLabel(plan, result, true)).Append('\n');
                 builder.Append("- Dry run: ").Append(result.DryRun ? "yes" : "no").Append('\n');
                 builder.Append("- Succeeded: ").Append(result.Succeeded ? "yes" : "no").Append('\n');
                 builder.Append("- Modified entries: ")
@@ -733,9 +734,11 @@ namespace LocSuite.I2Migrator.Editor.Execution
             writer.EndObject();
         }
 
-        private static void WriteResult(JsonTextWriter writer, MigrationResult result)
+        private static void WriteResult(JsonTextWriter writer, MigrationPlan plan, MigrationResult result)
         {
             writer.StartObject();
+            writer.Property("status");
+            writer.WriteString(GetRunStatusLabel(plan, result, false));
             writer.Property("dryRun");
             writer.WriteBool(result.DryRun);
             writer.Property("succeeded");
@@ -757,6 +760,55 @@ namespace LocSuite.I2Migrator.Editor.Execution
             writer.Property("errors");
             WriteStringArray(writer, result.Errors);
             writer.EndObject();
+        }
+
+        private static string GetRunStatusLabel(MigrationPlan plan, MigrationResult result, bool markdown)
+        {
+            if (result == null || !result.Succeeded)
+            {
+                return "Failed";
+            }
+
+            if (result.DryRun)
+            {
+                return markdown ? "Dry-run" : "DryRun";
+            }
+
+            MigrationPlanSummary summary = plan != null && plan.Summary != null
+                ? plan.Summary
+                : new MigrationPlanSummary();
+
+            bool hasActionRequired = summary.ReviewActionRequiredCount > 0 ||
+                                     ContainsActionRequiredReview(plan);
+            bool hasHeldWork = summary.EntriesSkipManualReview > 0 ||
+                               summary.EntriesSkipUnsupportedType > 0 ||
+                               summary.ComponentsSkipManualReview > 0;
+
+            if (hasActionRequired || hasHeldWork)
+            {
+                return markdown ? "Applied with manual review" : "AppliedWithManualReview";
+            }
+
+            return "Succeeded";
+        }
+
+        private static bool ContainsActionRequiredReview(MigrationPlan plan)
+        {
+            if (plan == null || plan.ManualReviewItems == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < plan.ManualReviewItems.Count; i++)
+            {
+                ManualReviewItem item = plan.ManualReviewItems[i];
+                if (item != null && item.Severity == ManualReviewSeverity.ActionRequired)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void WriteStringArray(JsonTextWriter writer, IList<string> values)

@@ -538,6 +538,63 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Export_ReportsExplicitRunStatus()
+        {
+            MigrationPlan plan = BuildSamplePlan();
+
+            MigrationResult dryRun = BuildSampleResult(plan);
+            string dryJson = ReportExporter.ExportJson(plan, dryRun);
+            string dryMarkdown = ReportExporter.ExportMarkdown(plan, dryRun);
+            AssertValidJson(dryJson);
+            Assert.That(dryJson, Does.Contain("\"status\": \"DryRun\""));
+            Assert.That(dryMarkdown, Does.Contain("- Status: Dry-run"));
+
+            MigrationResult succeeded = BuildSampleResult(plan);
+            succeeded.DryRun = false;
+            MigrationPlan cleanPlan = new MigrationPlan();
+            cleanPlan.Entries.Add(new PlannedEntryAction
+            {
+                TableName = "UI",
+                EntryKey = "Title",
+                LocaleCode = "en",
+                OriginalValue = "Title",
+                ConvertedValue = "Title",
+                Action = EntryActionKind.Add
+            });
+            MigrationPlanner.RecalculateSummary(cleanPlan);
+            string succeededJson = ReportExporter.ExportJson(cleanPlan, succeeded);
+            string succeededMarkdown = ReportExporter.ExportMarkdown(cleanPlan, succeeded);
+            AssertValidJson(succeededJson);
+            Assert.That(succeededJson, Does.Contain("\"status\": \"Succeeded\""));
+            Assert.That(succeededMarkdown, Does.Contain("- Status: Succeeded"));
+
+            MigrationPlanSummary heldSummary = new MigrationPlanSummary
+            {
+                EntriesSkipManualReview = 1,
+                ReviewActionRequiredCount = 1
+            };
+            plan.Summary = heldSummary;
+
+            MigrationResult held = BuildSampleResult(plan);
+            held.DryRun = false;
+            string heldJson = ReportExporter.ExportJson(plan, held);
+            string heldMarkdown = ReportExporter.ExportMarkdown(plan, held);
+            AssertValidJson(heldJson);
+            Assert.That(heldJson, Does.Contain("\"status\": \"AppliedWithManualReview\""));
+            Assert.That(heldMarkdown, Does.Contain("- Status: Applied with manual review"));
+
+            MigrationResult failed = BuildSampleResult(plan);
+            failed.DryRun = false;
+            failed.Succeeded = false;
+            failed.Errors.Add("boom");
+            string failedJson = ReportExporter.ExportJson(plan, failed);
+            string failedMarkdown = ReportExporter.ExportMarkdown(plan, failed);
+            AssertValidJson(failedJson);
+            Assert.That(failedJson, Does.Contain("\"status\": \"Failed\""));
+            Assert.That(failedMarkdown, Does.Contain("- Status: Failed"));
+        }
+
+        [Test]
         public void Export_EmptyPlan_IsStillValid()
         {
             MigrationPlan plan = new MigrationPlan();

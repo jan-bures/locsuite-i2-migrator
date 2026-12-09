@@ -723,6 +723,36 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(item.SourcePath, Is.EqualTo("Assets/x.asset"));
         }
 
+        [Test]
+        public void TryCreatePluralReview_ReportsUnterminatedTagAndFollowingClosedTag()
+        {
+            ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview(
+                "[i2p_One broken [i2p_Other]",
+                "UI/Key",
+                "en",
+                "Assets/x.csv");
+
+            Assert.That(item, Is.Not.Null);
+            Assert.That(item.Category, Is.EqualTo(ManualReviewCategory.PluralRule));
+            Assert.That(item.Severity, Is.EqualTo(ManualReviewSeverity.ActionRequired));
+            Assert.That(item.OriginalValue, Is.EqualTo("[i2p_One broken [i2p_Other]"));
+            Assert.That(item.SourcePath, Is.EqualTo("Assets/x.csv"));
+            StringAssert.Contains("`[i2p_One broken` is missing its closing `]`", item.Details);
+            StringAssert.Contains("`[i2p_Other]` has no documented I2 branch meaning", item.Details);
+        }
+
+        [Test]
+        public void TryCreatePluralReview_ReportsClosedTagAfterUnterminatedTag()
+        {
+            ManualReviewItem item = I2ParameterConverter.TryCreatePluralReview(
+                "[i2p_Many broken [i2p_One] one [i2p_Other] other");
+
+            Assert.That(item, Is.Not.Null);
+            StringAssert.Contains("`[i2p_Many broken` is missing its closing `]`", item.Details);
+            Assert.That(item.Details, Does.Not.Contain("`[i2p_One]` is missing"));
+            StringAssert.Contains("`[i2p_Other]` has no documented I2 branch meaning", item.Details);
+        }
+
         [TestCase(null)]
         [TestCase("")]
         [TestCase("en")]

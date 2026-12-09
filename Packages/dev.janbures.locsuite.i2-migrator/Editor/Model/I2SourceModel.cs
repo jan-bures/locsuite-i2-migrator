@@ -90,6 +90,14 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>Translations aligned with the owning source's language list.</summary>
         public List<string> Translations { get; set; } = new List<string>();
 
+        /// <summary>
+        /// Source path that supplied each translation slot, aligned with
+        /// <see cref="Translations"/>. Empty when a slot came from no identifiable source.
+        /// <see cref="MergeFrom"/> preserves the originating path when a merged value fills an
+        /// empty slot, so reports can point at the source that actually owned the text.
+        /// </summary>
+        public List<string> TranslationSourcePaths { get; set; } = new List<string>();
+
         /// <summary>Touch/keyboard variant translations aligned with the language list.</summary>
         public List<string> TranslationsTouch { get; set; } = new List<string>();
 
@@ -320,6 +328,7 @@ namespace LocSuite.I2Migrator.Editor.Model
                 }
 
                 term.Translations = new List<string>();
+                term.TranslationSourcePaths = new List<string>();
                 term.TranslationsTouch = new List<string>();
                 term.Flags = new List<byte>();
                 ParseWarnings.Add(
@@ -474,6 +483,16 @@ namespace LocSuite.I2Migrator.Editor.Model
                     term.Translations.AddRange(incoming.Translations);
                 }
 
+                if (incoming.TranslationSourcePaths != null)
+                {
+                    term.TranslationSourcePaths.AddRange(incoming.TranslationSourcePaths);
+                }
+
+                while (term.TranslationSourcePaths.Count < term.Translations.Count)
+                {
+                    term.TranslationSourcePaths.Add(string.Empty);
+                }
+
                 if (incoming.TranslationsTouch != null)
                 {
                     term.TranslationsTouch.AddRange(incoming.TranslationsTouch);
@@ -490,6 +509,7 @@ namespace LocSuite.I2Migrator.Editor.Model
             for (int target = 0; target < Languages.Count; target++)
             {
                 term.Translations.Add(string.Empty);
+                term.TranslationSourcePaths.Add(string.Empty);
                 term.TranslationsTouch.Add(string.Empty);
                 term.Flags.Add(0);
             }
@@ -503,9 +523,14 @@ namespace LocSuite.I2Migrator.Editor.Model
                 }
 
                 string translation = GetAt(incoming.Translations, i);
+                string sourcePath = GetAt(incoming.TranslationSourcePaths, i);
                 if (string.IsNullOrEmpty(term.Translations[target]))
                 {
                     term.Translations[target] = translation;
+                    if (!string.IsNullOrEmpty(translation))
+                    {
+                        term.TranslationSourcePaths[target] = sourcePath;
+                    }
                 }
                 else if (!string.IsNullOrEmpty(translation) &&
                          !string.Equals(term.Translations[target], translation, StringComparison.Ordinal))
@@ -565,6 +590,10 @@ namespace LocSuite.I2Migrator.Editor.Model
                 if (string.IsNullOrEmpty(currentTranslation))
                 {
                     existing.Translations[target] = incomingTranslation;
+                    if (!string.IsNullOrEmpty(incomingTranslation))
+                    {
+                        existing.TranslationSourcePaths[target] = GetAt(incoming.TranslationSourcePaths, i);
+                    }
                 }
                 else if (!string.IsNullOrEmpty(incomingTranslation) &&
                          !string.Equals(currentTranslation, incomingTranslation, StringComparison.Ordinal))
@@ -646,6 +675,11 @@ namespace LocSuite.I2Migrator.Editor.Model
                 term.TranslationsTouch = new List<string>();
             }
 
+            if (term.TranslationSourcePaths == null)
+            {
+                term.TranslationSourcePaths = new List<string>();
+            }
+
             if (term.Flags == null)
             {
                 term.Flags = new List<byte>();
@@ -654,6 +688,11 @@ namespace LocSuite.I2Migrator.Editor.Model
             while (term.Translations.Count < Languages.Count)
             {
                 term.Translations.Add(string.Empty);
+            }
+
+            while (term.TranslationSourcePaths.Count < term.Translations.Count)
+            {
+                term.TranslationSourcePaths.Add(string.Empty);
             }
 
             while (term.TranslationsTouch.Count < Languages.Count)

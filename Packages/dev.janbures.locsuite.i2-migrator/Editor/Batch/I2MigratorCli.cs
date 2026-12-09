@@ -168,7 +168,16 @@ namespace LocSuite.I2Migrator.Editor.Batch
                 string line = LogPrefix + " Review [" + item.Severity + "] " + item.Category;
                 if (!string.IsNullOrEmpty(item.TermKey))
                 {
-                    line += " term=" + item.TermKey;
+                    line += " term=" + EscapeSingleLine(item.TermKey);
+                }
+
+                line += " locale=" + (string.IsNullOrEmpty(item.LocaleCode)
+                    ? "none"
+                    : EscapeSingleLine(item.LocaleCode));
+                line += " original=\"" + EscapeSingleLine(item.OriginalValue) + "\"";
+                if (!string.IsNullOrEmpty(item.Details))
+                {
+                    line += " details=" + EscapeSingleLine(item.Details);
                 }
 
                 if (!string.IsNullOrEmpty(item.SuggestedAction))
@@ -178,6 +187,19 @@ namespace LocSuite.I2Migrator.Editor.Batch
 
                 log(line);
             }
+        }
+
+        private static string EscapeSingleLine(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value
+                .Replace("\r\n", "\\n")
+                .Replace("\r", "\\n")
+                .Replace("\n", "\\n");
         }
 
         private static bool HasActionRequiredReview(MigrationResult result)

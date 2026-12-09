@@ -156,11 +156,22 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     return;
                 }
 
-                int end = input.IndexOf(']', start + PluralTagPrefix.Length);
-                if (end < 0)
+                int tagBodyStart = start + PluralTagPrefix.Length;
+                int end = input.IndexOf(']', tagBodyStart);
+                int nextOpen = input.IndexOf('[', tagBodyStart);
+                if (end < 0 || (nextOpen >= 0 && nextOpen < end))
                 {
-                    unterminatedTags.Add(input.Substring(start));
-                    return;
+                    // A broken tag must not swallow a following well-formed tag, otherwise
+                    // "[i2p_One broken [i2p_Other]" would lose the "[i2p_Other]" diagnostic.
+                    int stop = nextOpen >= 0 ? nextOpen : input.Length;
+                    unterminatedTags.Add(input.Substring(start, stop - start).TrimEnd());
+                    if (nextOpen < 0)
+                    {
+                        return;
+                    }
+
+                    index = nextOpen;
+                    continue;
                 }
 
                 closedTags.Add(input.Substring(start, end + 1 - start));

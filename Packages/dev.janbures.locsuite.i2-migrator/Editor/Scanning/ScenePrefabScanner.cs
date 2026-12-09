@@ -43,7 +43,8 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             List<string> assetPaths = CollectAssetPaths(
                 effectiveOptions,
                 explicitAssetPaths,
-                new[] { ".prefab", ".unity" });
+                new[] { ".prefab", ".unity" },
+                result.ManualReviewItems);
 
             HashSet<string> liveKeys = new HashSet<string>(StringComparer.Ordinal);
             HashSet<string> yamlKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -275,7 +276,11 @@ namespace LocSuite.I2Migrator.Editor.Scanning
         {
             MigrationOptions effectiveOptions = options ?? new MigrationOptions();
             CSharpUsageScanResult merged = new CSharpUsageScanResult();
-            List<string> paths = CollectAssetPaths(effectiveOptions, explicitScriptPaths, new[] { ".cs" });
+            List<string> paths = CollectAssetPaths(
+                effectiveOptions,
+                explicitScriptPaths,
+                new[] { ".cs" },
+                merged.ManualReviewItems);
 
             for (int i = 0; i < paths.Count; i++)
             {
@@ -374,14 +379,15 @@ namespace LocSuite.I2Migrator.Editor.Scanning
         private static List<string> CollectAssetPaths(
             MigrationOptions options,
             IReadOnlyList<string> explicitPaths,
-            string[] extensions)
+            string[] extensions,
+            List<ManualReviewItem> reviewItems = null)
         {
             SortedSet<string> paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             if (explicitPaths != null && explicitPaths.Count > 0)
             {
                 for (int i = 0; i < explicitPaths.Count; i++)
                 {
-                    AddPathOrChildren(paths, explicitPaths[i], extensions, true);
+                    AddPathOrChildren(paths, explicitPaths[i], extensions, true, reviewItems);
                 }
             }
             else
@@ -389,7 +395,7 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                 List<string> roots = options.AssetSearchRoots ?? new List<string>();
                 for (int i = 0; i < roots.Count; i++)
                 {
-                    AddPathOrChildren(paths, roots[i], extensions, false);
+                    AddPathOrChildren(paths, roots[i], extensions, false, reviewItems);
                 }
             }
 
@@ -400,11 +406,32 @@ namespace LocSuite.I2Migrator.Editor.Scanning
             SortedSet<string> paths,
             string inputPath,
             string[] extensions,
-            bool explicitTarget)
+            bool explicitTarget,
+            List<ManualReviewItem> reviewItems = null)
         {
             if (string.IsNullOrEmpty(inputPath))
             {
                 return;
+            }
+
+            if (!explicitTarget)
+            {
+                string rejectionReason;
+                if (!TryValidateAssetSearchRoot(inputPath, out rejectionReason))
+                {
+                    reviewItems?.Add(new ManualReviewItem(
+                        ManualReviewCategory.InvalidConfiguration,
+                        ManualReviewSeverity.ActionRequired,
+                        inputPath,
+                        string.Empty,
+                        string.Empty,
+                        string.Empty,
+                        inputPath,
+                        "Use a project-relative folder under 'Assets', such as 'Assets' or 'Assets/Subfolder', then rerun the scan.",
+                        "The asset search root '" + inputPath + "' " + rejectionReason +
+                        ", so it was rejected before any file was scanned."));
+                    return;
+                }
             }
 
             string projectRelative = ToProjectRelativePath(inputPath);
@@ -452,6 +479,59 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     paths.Add(relative);
                 }
             }
+        }
+
+        private static bool TryValidateAssetSearchRoot(string inputPath, out string rejectionReason)
+        {
+            rejectionReason = null;
+            string normalized = (inputPath ?? string.Empty).Replace('\\', '/').Trim();
+            if (normalized.Length == 0)
+            {
+                rejectionReason = "is empty";
+                return false;
+            }
+
+            string[] segments = normalized.Split('/');
+            for (int i = 0; i < segments.Length; i++)
+            {
+                if (string.Equals(segments[i], "..", StringComparison.Ordinal))
+                {
+                    rejectionReason = "contains a '..' segment";
+                    return false;
+                }
+            }
+
+            string candidate;
+            string assetsRoot;
+            try
+            {
+                string projectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
+                assetsRoot = Path.GetFullPath(Path.Combine(projectRoot, "Assets"));
+                candidate = Path.IsPathRooted(normalized)
+                    ? Path.GetFullPath(normalized)
+                    : Path.GetFullPath(Path.Combine(projectRoot, normalized));
+            }
+            catch (Exception ex)
+            {
+                rejectionReason = "is not a valid path (" + ex.Message + ")";
+                return false;
+            }
+
+            if (!IsInsideDirectory(candidate, assetsRoot))
+            {
+                rejectionReason = "resolves outside the project Assets folder";
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsInsideDirectory(string candidate, string directory)
+        {
+            string root = (directory ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            string full = (candidate ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+            return string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ||
+                   full.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool HasExtension(string path, string[] extensions)
