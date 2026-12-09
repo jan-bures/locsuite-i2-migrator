@@ -168,6 +168,18 @@ jobs:
             -XmlPath $failXml -LogPath $passLog -UnityExitCode 0
           if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: failing fixture was accepted" }
 
+          # Multi-line clean fixture: benign licensing + upstream LogWarning must still pass (prevents nested array regression).
+          $multiPassLog = Join-Path $work 'multipass.log'
+          @(
+            'Unity Editor log - everything nominal.',
+            '[Licensing::Module] Error: Access token is unavailable',
+            'Addressables bundle warning',
+            'UnityEngine.Debug:LogWarning (object)'
+          ) | Set-Content -LiteralPath $multiPassLog -Encoding UTF8
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $passXml -LogPath $multiPassLog -UnityExitCode 0
+          if ($LASTEXITCODE -ne 0) { throw "Evaluator smoke test: multi-line clean fixture was rejected" }
+
           # Warning fixture: a compiler warning in the log must be rejected.
           $warnLog = Join-Path $work 'warn.log'
           "Assets/Foo.cs(10,5): warning CS0618: 'X' is obsolete" | Set-Content -LiteralPath $warnLog -Encoding UTF8
