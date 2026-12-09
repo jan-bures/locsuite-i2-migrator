@@ -181,7 +181,7 @@ Write-Host "    Unity exit code: $exitCode"
 
 # Surface the CLI's own output lines and any Unity errors from the log.
 if (Test-Path -LiteralPath $LogPath) {
-    $cliLines = @(Select-String -LiteralPath $LogPath -Pattern 'LocSuite\.I2Migrator' |
+    $cliLines = @(Select-String -LiteralPath $LogPath -Pattern '\[LocSuite\.I2Migrator\]' |
         ForEach-Object { $_.Line } | Select-Object -Last 40)
     if ($cliLines.Count -gt 0) {
         Write-Host "    --- CLI output (tail) ---" -ForegroundColor DarkGray
