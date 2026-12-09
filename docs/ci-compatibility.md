@@ -65,11 +65,9 @@ and the run aborts if a Unity `using` directive appears.
   unreliable on hosted checkouts); all content/clean-room checks still run.
   The script is Windows-path-bound by design and is not modified for Linux.
 
-### `.github/workflows/unity-compatibility.yml` — trusted matrix
+### `.github/workflows/unity-compatibility.yml` — trusted matrix (opt-in)
 
-- Triggers: `push` to `main` (mode `main-core`), weekly `schedule`
-  (mode `full-6.0-to-6.6`), `workflow_dispatch` with `mode` choice
-  (default `smoke-6.0`) + `include_screenshots` boolean (default **false**).
+- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Automatic `push` and `schedule` triggers are intentionally disabled while Unity Personal `.ulf` activation is blocked on Unity 6 + GameCI v4 (standard `ubuntu-latest` + GameCI preserved; no self-hosted or larger runners). Re-enable `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) once `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus), a Unity License Server, or an upstream GameCI v4 Personal fix is available.
 - `permissions: contents: read`, `ubuntu-latest` only, `timeout-minutes: 90`,
   `fail-fast: false`, preview lanes `continue-on-error: true`.
 - **Trust boundary:** no `pull_request`/`pull_request_target` — fork code
@@ -239,21 +237,21 @@ its own entrypoint and is unaffected.
 - GameCI docs (`game.ci/docs/github/test-runner`): `testMode: editmode`,
   `customImage`, `artifactsPath` output, Linux-only constraint confirmed.
 
-### NOT yet verified — requires first hosted GitHub Actions run
+### Hosted GitHub Actions verification (09.12.2026)
 
-- Both workflow YAMLs executing on `ubuntu-latest`/`windows-latest`
-  (syntax-validated locally only).
-- `verify-release-rc.ps1` under `windows-latest` hosted PowerShell.
-- Evaluator smoke fixtures inside `pr-gate.yml` (fixtures mirror the
-  evaluator's expected XML/log shapes; the evaluator itself is locally
-  proven via `-EvaluateOnly`).
-- GameCI EditMode run inside `unityci/editor:ubuntu-*-base-4.0.0`,
-  including the deterministic `artifacts/editmode-results.xml` /
-  `artifacts/editmode.log` discovery contract the evaluator now binds to,
-  and the `artifacts/actual-unity-version.txt` provenance record.
-- Raw `docker run` license activation for the CLI smoke step.
-- The entire `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import
-  availability, PNG validity).
+- **`pr-gate.yml` (`PR Gate`) — PASSED** on PR #1 (`950b8ac`):
+  - `Secret-free checks (ubuntu-latest)`: PyYAML syntax validation, 8-case matrix-plan preflight, PowerShell AST parse, **294/294** pure-C# NUnit tests on .NET 8, and synthetic evaluator smoke test (`clean` accepted, failed XML + compiler warning rejected).
+  - `Static release-candidate gate (windows-latest)`: `verify-release-rc.ps1 -AllowDirty` **PASSED** (`10/10` checks).
+- **`unity-compatibility.yml` (`smoke-6.0`, run `48420988255`) — BLOCKED at Unity Personal license activation:**
+  - Standard `ubuntu-latest` matrix resolution, checkout, secret presence check, disk cleanup, disposable project build, `unityci/editor:ubuntu-6000.0.85f2-base-4.0.0` Docker pull, provenance logging (`actual-unity-version.txt`), and artifact upload all succeeded.
+  - `game-ci/unity-test-runner@v4` failed before project import with `[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)` (`Machine Id: D7nTUnjNAmtsUMcnoyrqkgIbYdM=`) when loading the Windows `Unity_lic.ulf` secret, matching open upstream `game-ci/unity-test-runner#336` and `game-ci/documentation#408` (manual Personal `.alf -> .ulf` web conversion was also removed).
+  - Workflow is kept opt-in (`workflow_dispatch` only) on standard `ubuntu-latest` + GameCI until a Unity Pro/Plus serial (`UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`), a Unity License Server, or an upstream GameCI v4 Personal fix is available.
+
+### NOT yet verified — requires Pro/Plus credentials, License Server, or upstream Personal fix
+
+- Post-activation GameCI EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
+- Raw `docker run` license activation and headless CLI smoke step (`I2MigratorCli.RunFromCommandLine`) inside the GameCI container.
+- The opt-in `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import availability, PNG validity).
 
 ### Jan's prerequisites (nothing here was executed against GitHub)
 

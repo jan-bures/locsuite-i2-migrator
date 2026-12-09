@@ -140,7 +140,7 @@ function Read-LogLinesShared {
                     while (-not $sr.EndOfStream) {
                         $list.Add($sr.ReadLine())
                     }
-                    return ,$list.ToArray()
+                    return $list.ToArray()
                 } finally {
                     $sr.Dispose()
                 }

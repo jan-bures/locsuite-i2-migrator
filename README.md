@@ -45,7 +45,7 @@ The `6000.0` floor is the declared minimum; the tool is *verified* on the three 
 
 ## Status
 
-**v1.0.0 Release Candidate** — feature-complete and verified. See the [changelog](CHANGELOG.md), the [v1.0.0 release notes](docs/release/v1.0.0-release-notes.md), and the [getting-started guide](docs/getting-started.md) to install and run it.
+**v1.0.0** — released (09.12.2026). See the [changelog](CHANGELOG.md), the [v1.0.0 release notes](docs/release/v1.0.0-release-notes.md), and the [getting-started guide](docs/getting-started.md) to install and run it.
 
 Verification: **388** NUnit EditMode tests (plus **294** pure-C# NUnit tests via `scripts/run-pure-csharp-tests.ps1`) with **0** failures, **0** compiler warnings, and **0** package warnings, plus headless CLI smoke runs, all in Unity batchmode on `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings). Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
 
