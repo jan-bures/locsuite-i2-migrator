@@ -469,13 +469,14 @@ Label {
     color: rgb(255, 255, 255);
 }
 
-.locsuite-primary-button:disabled {
+.locsuite-primary-button:disabled,
+.locsuite-secondary-button:disabled {
     opacity: 0.48;
 }
 
 .locsuite-secondary-button {
     min-width: 64px;
-    min-height: 22px;
+    min-height: 24px;
     flex-shrink: 0;
 }
 

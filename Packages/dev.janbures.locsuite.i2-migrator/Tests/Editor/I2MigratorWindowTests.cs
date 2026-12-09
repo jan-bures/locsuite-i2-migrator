@@ -583,11 +583,32 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 Assert.NotNull(window.rootVisualElement.Q<VisualElement>(footers[i]), footers[i]);
             }
 
-            Assert.That(window.rootVisualElement.Q<Button>("source-next-preview-button").text, Is.EqualTo("Preview Migration ->"));
-            Assert.That(window.rootVisualElement.Q<Button>("preview-back-source-button").text, Is.EqualTo("<- Back to Source"));
-            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").text, Is.EqualTo("Continue to Migrate ->"));
-            Assert.That(window.rootVisualElement.Q<Button>("migrate-back-preview-button").text, Is.EqualTo("<- Back to Preview"));
-            Assert.That(window.rootVisualElement.Q<Button>("report-back-source-button").text, Is.EqualTo("<- Back to Source"));
+            Assert.That(window.rootVisualElement.Q<Button>("source-next-preview-button").text, Is.EqualTo("Preview migration"));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-back-source-button").text, Is.EqualTo("Back"));
+            Assert.That(window.rootVisualElement.Q<Button>("run-dry-run-button").text, Is.EqualTo("Run dry-run preview"));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-next-migrate-button").text, Is.EqualTo("Continue to migration"));
+            Assert.That(window.rootVisualElement.Q<Button>("migrate-back-preview-button").text, Is.EqualTo("Back"));
+            Assert.That(window.rootVisualElement.Q<Button>("migrate-rerun-preview-button").text, Is.EqualTo("Re-run dry-run preview"));
+            Assert.That(window.rootVisualElement.Q<Button>("apply-reviewed-plan-button").text, Is.EqualTo("Apply migration"));
+            Assert.That(window.rootVisualElement.Q<Button>("report-back-source-button").text, Is.EqualTo("Edit sources"));
+            Assert.That(window.rootVisualElement.Q<Button>("report-view-preview-button").text, Is.EqualTo("View preview"));
+            Assert.That(window.rootVisualElement.Q<Button>("reveal-report-folder-button").text, Is.EqualTo("Reveal report folder"));
+            Assert.That(window.rootVisualElement.Q<Button>("export-reports-button").text, Is.EqualTo("Export reports"));
+
+            VisualElement sourceFooterLeft = window.rootVisualElement.Q<VisualElement>("source-step-footer").Q(className: "locsuite-step-footer-left");
+            Assert.NotNull(sourceFooterLeft);
+            Assert.That(sourceFooterLeft.childCount, Is.EqualTo(0), "The first step must not contain a fake back navigation control.");
+
+            string[] forbiddenArrowFragments = { "<-", "->", "←", "→", "‹", "›", "«", "»" };
+            foreach (Button button in window.rootVisualElement.Query<Button>().ToList())
+            {
+                for (int i = 0; i < forbiddenArrowFragments.Length; i++)
+                {
+                    Assert.That(button.text.Contains(forbiddenArrowFragments[i]), Is.False,
+                        "Button '" + button.name + "' must not contain arrow text '" + forbiddenArrowFragments[i] + "'.");
+                }
+            }
+
             Assert.NotNull(window.rootVisualElement.Q<Label>("source-next-status-label"));
             Assert.NotNull(window.rootVisualElement.Q<Label>("preview-next-status-label"));
 

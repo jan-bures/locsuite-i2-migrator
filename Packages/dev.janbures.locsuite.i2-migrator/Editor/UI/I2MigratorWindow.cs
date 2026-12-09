@@ -1997,7 +1997,7 @@ namespace LocSuite.I2Migrator.Editor.UI
 
             if (_previewFreshnessBadge != null)
             {
-                _previewFreshnessBadge.text = current ? "Preview Ready" : "Stale — Re-run Dry-Run Preview";
+                _previewFreshnessBadge.text = current ? "Preview ready" : "Stale — Re-run dry-run preview";
                 _previewFreshnessBadge.EnableInClassList(ReadyBadgeClass, current);
                 _previewFreshnessBadge.EnableInClassList(StaleBadgeClass, !current);
             }
@@ -2426,7 +2426,7 @@ namespace LocSuite.I2Migrator.Editor.UI
                 PlannedLocaleAction locale = plan.Locales[i];
                 builder.Append("  ").Append(locale.Action).Append("  ")
                     .Append(DisplayValue(locale.SourceName)).Append(" [").Append(DisplayValue(locale.SourceCode)).Append("]")
-                    .Append(" -> ").Append(DisplayValue(locale.ResolvedLocaleCode)).Append('\n');
+                    .Append(" to ").Append(DisplayValue(locale.ResolvedLocaleCode)).Append('\n');
             }
 
             builder.Append("\nTABLES\n");
