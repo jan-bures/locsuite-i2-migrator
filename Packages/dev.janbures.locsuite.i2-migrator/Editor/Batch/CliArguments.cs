@@ -49,10 +49,23 @@ namespace LocSuite.I2Migrator.Editor.Batch
             "-stacktracelogtype",
             "-testresults",
             "-testfilter",
+            "-testplatform",
             "-buildtarget",
             "-username",
             "-password",
-            "-serial"
+            "-serial",
+            "-licensingipc",
+            "-hubipc",
+            "-cloudenvironment",
+            "-accesstoken",
+            "-hubsessionid",
+            "-parenthwnd",
+            "-overridemonosearchpath",
+            "-job-worker-count",
+            "-cacheserveripaddress",
+            "-gc-max-time-slice",
+            "-profiler-log-file",
+            "-releasecode"
         };
 
         private CliArguments()

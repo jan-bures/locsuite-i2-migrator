@@ -40,12 +40,17 @@ param(
     [string]$ReportDir = "",
     [ValidateSet("single", "prefix", "regex")][string]$Split = "",
     [string]$DefaultTable = "",
+    [string]$CustomRegex = "",
     [string[]]$LocaleMaps = @(),
     [switch]$RemoveI2Components,
     [switch]$NoSmartStrings,
     [switch]$OverwriteExisting,
+    [switch]$IncludeDisabledLanguages,
     [switch]$NoScanScenes,
     [switch]$NoScanScripts,
+    [string[]]$AssetRoots = @(),
+    [string[]]$ExplicitAssets = @(),
+    [string[]]$ExplicitScripts = @(),
     [switch]$FailOnReview,
     [string]$LogPath = "",
     [switch]$KeepOpen,
@@ -93,7 +98,7 @@ if (-not (Test-Path -LiteralPath $projectFull)) {
 }
 
 if ($LogPath -eq "") {
-    $logDirectory = Join-Path $repoRoot "TestResults"
+    $logDirectory = Join-Path $projectFull "TestResults"
     New-Item -ItemType Directory -Force -Path $logDirectory | Out-Null
     $LogPath = Join-Path $logDirectory ("i2-migration-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
 } elseif (-not [System.IO.Path]::IsPathRooted($LogPath)) {
@@ -111,6 +116,7 @@ if ($OutputDir -ne "") { $cliArgs.Add("--output-dir `"$OutputDir`"") }
 if ($ReportDir -ne "") { $cliArgs.Add("--report-dir `"$ReportDir`"") }
 if ($Split -ne "") { $cliArgs.Add("--split `"$Split`"") }
 if ($DefaultTable -ne "") { $cliArgs.Add("--default-table `"$DefaultTable`"") }
+if ($CustomRegex -ne "") { $cliArgs.Add("--custom-regex `"$CustomRegex`"") }
 foreach ($map in @($LocaleMaps)) {
     if ($null -ne $map -and $map.Trim() -ne "") {
         $cliArgs.Add("--locale-map `"$($map.Trim())`"")
@@ -119,8 +125,24 @@ foreach ($map in @($LocaleMaps)) {
 if ($RemoveI2Components) { $cliArgs.Add("--remove-i2-components") }
 if ($NoSmartStrings) { $cliArgs.Add("--no-smart-strings") }
 if ($OverwriteExisting) { $cliArgs.Add("--overwrite-existing") }
+if ($IncludeDisabledLanguages) { $cliArgs.Add("--include-disabled-languages") }
 if ($NoScanScenes) { $cliArgs.Add("--no-scan-scenes") }
 if ($NoScanScripts) { $cliArgs.Add("--no-scan-scripts") }
+foreach ($root in @($AssetRoots)) {
+    if ($null -ne $root -and $root.Trim() -ne "") {
+        $cliArgs.Add("--asset-root `"$($root.Trim())`"")
+    }
+}
+foreach ($asset in @($ExplicitAssets)) {
+    if ($null -ne $asset -and $asset.Trim() -ne "") {
+        $cliArgs.Add("--explicit-asset `"$($asset.Trim())`"")
+    }
+}
+foreach ($script in @($ExplicitScripts)) {
+    if ($null -ne $script -and $script.Trim() -ne "") {
+        $cliArgs.Add("--explicit-script `"$($script.Trim())`"")
+    }
+}
 if ($FailOnReview) { $cliArgs.Add("--fail-on-review") }
 
 $unityArgs = "-batchmode"
