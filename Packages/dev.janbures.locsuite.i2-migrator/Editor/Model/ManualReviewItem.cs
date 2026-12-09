@@ -16,7 +16,13 @@ namespace LocSuite.I2Migrator.Editor.Model
         UnmappedLanguageCode = 8,
         UnsupportedTermType = 9,
         DuplicateTerm = 10,
-        YamlParseFallback = 11
+        YamlParseFallback = 11,
+
+        /// <summary>
+        /// A migration setting cannot be used as written (for example an invalid custom table
+        /// regex). The planner falls back to a safe default and reports the problem here.
+        /// </summary>
+        InvalidConfiguration = 12
     }
 
     /// <summary>

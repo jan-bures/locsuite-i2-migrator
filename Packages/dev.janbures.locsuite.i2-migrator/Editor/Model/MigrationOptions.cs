@@ -26,6 +26,8 @@ namespace LocSuite.I2Migrator.Editor.Model
                 { "zh-HK", "zh-Hant-HK" }
             };
 
+        private List<string> _assetSearchRoots = new List<string> { "Assets" };
+
         /// <summary>Table name used by <see cref="TableSplitStrategy.SingleTable"/> or for unprefixed keys.</summary>
         public string DefaultTableName { get; set; } = "Localization";
 
@@ -66,5 +68,79 @@ namespace LocSuite.I2Migrator.Editor.Model
 
         /// <summary>Remove I2 components from scenes and prefabs after a successful migration.</summary>
         public bool RemoveI2ComponentsAfterMigration { get; set; }
+
+        /// <summary>
+        /// Also migrate languages that I2 marks as disabled. Disabled languages are skipped by
+        /// default so a migration never resurrects content that was intentionally turned off.
+        /// </summary>
+        public bool IncludeDisabledLanguages { get; set; }
+
+        /// <summary>
+        /// Project-relative folders that are scanned for scenes, prefabs, and scripts. The getter
+        /// never returns <c>null</c>; assigning <c>null</c> produces an empty list.
+        /// </summary>
+        public List<string> AssetSearchRoots
+        {
+            get
+            {
+                return _assetSearchRoots;
+            }
+
+            set
+            {
+                if (value == null)
+                {
+                    _assetSearchRoots = new List<string>();
+                    return;
+                }
+
+                List<string> copy = new List<string>();
+                for (int i = 0; i < value.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(value[i]))
+                    {
+                        copy.Add(value[i]);
+                    }
+                }
+
+                _assetSearchRoots = copy;
+            }
+        }
+
+        /// <summary>Scan scenes and prefabs for I2 <c>Localize</c> components during planning.</summary>
+        public bool ScanScenesAndPrefabs { get; set; } = true;
+
+        /// <summary>Scan C# scripts for I2 API usage during planning.</summary>
+        public bool ScanCSharpScripts { get; set; } = true;
+
+        /// <summary>
+        /// Folder that receives <c>migration-report.json</c> and <c>migration-report.md</c>.
+        /// An empty value means the caller decides where reports are written.
+        /// </summary>
+        public string ReportOutputDirectory { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Creates an independent copy of these options. Collections are copied so a plan can
+        /// snapshot the settings it was built with and later edits never rewrite that history.
+        /// </summary>
+        public MigrationOptions Clone()
+        {
+            return new MigrationOptions
+            {
+                DefaultTableName = DefaultTableName,
+                SplitStrategy = SplitStrategy,
+                CustomTableRegex = CustomTableRegex,
+                OutputDirectory = OutputDirectory,
+                LocaleCodeOverrides = LocaleCodeOverrides,
+                ConvertParametersToSmartStrings = ConvertParametersToSmartStrings,
+                PreserveExistingEntriesOnRerun = PreserveExistingEntriesOnRerun,
+                RemoveI2ComponentsAfterMigration = RemoveI2ComponentsAfterMigration,
+                IncludeDisabledLanguages = IncludeDisabledLanguages,
+                AssetSearchRoots = AssetSearchRoots,
+                ScanScenesAndPrefabs = ScanScenesAndPrefabs,
+                ScanCSharpScripts = ScanCSharpScripts,
+                ReportOutputDirectory = ReportOutputDirectory
+            };
+        }
     }
 }
