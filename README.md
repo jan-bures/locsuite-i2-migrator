@@ -18,8 +18,8 @@ LocSuite I2 Migrator handles the migration without requiring a compile-time depe
 
 ## Requirements
 
-- Unity **6000.0** or later
-- `com.unity.localization` **1.5.0** or later
+- Unity **6000.0** or later (verified on `6000.3.11f1` and `6000.6.8f1`)
+- `com.unity.localization` **1.5.14** or later
 
 ## Status
 
