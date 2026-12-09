@@ -30,7 +30,7 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 
 ### Verification
 
-- **387 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
+- **388 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
 - Verified in Unity batchmode on Editor versions **6000.0.85f2**, **6000.3.11f1**, and **6000.6.8f1** (declared support floor: Unity **6000.0**+).
 
 [1.0.0]: https://github.com/jan-bures/locsuite-i2-migrator/releases/tag/v1.0.0

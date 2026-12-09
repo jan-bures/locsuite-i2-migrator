@@ -49,7 +49,7 @@ All items below are verifiable locally by `scripts/verify-release-rc.ps1` and th
 
 - [x] `scripts/verify-release-rc.ps1` passes all static gates
 - [x] `scripts/run-pure-csharp-tests.ps1` — **294 pure-C# NUnit tests, 0 failures, 0 warnings**
-- [x] `scripts/run-unity-tests.ps1 -UnityVersions "6000.0.85f2,6000.3.11f1,6000.6.8f1"` — **387 EditMode tests, 0 failures, 0 compiler warnings, 0 package warnings** (`6000.0.85f2` and `6000.6.8f1` run in disposable projects without mutating root `TestProject`; fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings)
+- [x] `scripts/run-unity-tests.ps1 -UnityVersions "6000.0.85f2,6000.3.11f1,6000.6.8f1"` — **388 EditMode tests, 0 failures, 0 compiler warnings, 0 package warnings** (`6000.0.85f2` and `6000.6.8f1` run in disposable projects without mutating root `TestProject`; fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings)
 - [x] Headless CLI dry-run and execute smoke runs pass on all three verified Editor versions (`6000.0.85f2`, `6000.3.11f1`, `6000.6.8f1`)
 
 ### Media assets on hand

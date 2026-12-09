@@ -489,7 +489,10 @@ namespace LocSuite.I2Migrator.Editor.Execution
                     continue;
                 }
 
-                Match match = Regex.Match(document.Body, "(?m)^  mTerm:[ \\t]*(?<value>[^\\r\\n]*)$");
+                string normalizedBody = (document.Body ?? string.Empty)
+                    .Replace("\r\n", "\n")
+                    .Replace('\r', '\n');
+                Match match = Regex.Match(normalizedBody, "(?m)^  mTerm:[ \\t]*(?<value>[^\\n]*)$");
                 if (!match.Success)
                 {
                     // The exact MonoBehaviour document still exists, but its mTerm field is missing.

@@ -55,7 +55,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 throw new ArgumentNullException(nameof(plan));
             }
 
-            EnsureLocalizationSettings(options, createdAssetPaths);
+            EnsureLocalizationSettings(options, null);
             MigrationOptions effectiveOptions = options ?? new MigrationOptions();
             string localesDirectory = NormalizeProjectPath(effectiveOptions.OutputDirectory) + "/Locales";
             EnsureFolder(localesDirectory);

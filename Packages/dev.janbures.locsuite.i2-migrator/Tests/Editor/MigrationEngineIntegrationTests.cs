@@ -1251,6 +1251,115 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Execute_AllowsUnchangedCrlfYamlComponentAndRefusesClearedCrlfYamlTerm()
+        {
+            MigrationOptions options = CreateOptions();
+            options.RemoveI2ComponentsAfterMigration = true;
+
+            string prefabFullPath = FullPath(_prefabPath);
+            string crlfYaml = File.ReadAllText(prefabFullPath)
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Replace("\n", "\r\n");
+            File.WriteAllText(prefabFullPath, crlfYaml, new UTF8Encoding(false));
+            Assert.That(File.ReadAllText(prefabFullPath).Contains("\r\n"), Is.True);
+            AssetDatabase.ImportAsset(_prefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationResult dry = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { _prefabPath },
+                null);
+            Assert.That(dry.Succeeded, Is.True, string.Join("\n", dry.Errors));
+
+            MigrationResult result = MigrationEngine.Execute(BuildSourceModel(), options, dry.Plan);
+            Assert.That(result.Succeeded, Is.True, string.Join("\n", result.Errors));
+            Assert.That(result.CreatedLocaleAssets.Count, Is.EqualTo(3),
+                "CreatedLocaleAssets must report the 3 Locale assets only, excluding LocalizationSettings.asset.");
+            Assert.That(result.CreatedLocaleAssets.All(path => !path.EndsWith("LocalizationSettings.asset", StringComparison.OrdinalIgnoreCase)), Is.True);
+            Assert.That(result.ManualReviewItems.Any(item =>
+                item.Category == ManualReviewCategory.MissingComponentTarget &&
+                item.Details.Contains("fileID 9101")), Is.False,
+                "An unchanged CRLF mTerm must never trigger a false drift refusal.");
+
+            string afterCrlfYaml = File.ReadAllText(prefabFullPath);
+            Assert.That(afterCrlfYaml.Contains("--- !u!114 &9101"), Is.False,
+                "An unchanged CRLF component must still be removed after wiring when removal is enabled.");
+
+            GameObject contents = PrefabUtility.LoadPrefabContents(_prefabPath);
+            try
+            {
+                Transform title = FindChild(contents.transform, "MigrationTarget/Title");
+                Assert.That(title.GetComponent<LocalizeStringEvent>(), Is.Not.Null,
+                    "An unchanged CRLF component must wire LocalizeStringEvent normally.");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+
+            string clearedPrefabPath = _tempRoot + "/ClearedCrlfTarget.prefab";
+            GameObject clearedRoot = new GameObject("ClearedCrlfTarget");
+            try
+            {
+                CreateChild<TextMeshPro>(clearedRoot.transform, "Title");
+                PrefabUtility.SaveAsPrefabAsset(clearedRoot, clearedPrefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(clearedRoot);
+            }
+
+            InjectI2Components(clearedPrefabPath, new[]
+            {
+                new InjectionSpec("Title", 9201, "UI/Menu/Title", string.Empty, false)
+            });
+
+            string clearedFullPath = FullPath(clearedPrefabPath);
+            string clearedCrlfYaml = File.ReadAllText(clearedFullPath)
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Replace("\n", "\r\n");
+            File.WriteAllText(clearedFullPath, clearedCrlfYaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(clearedPrefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationResult clearedDry = MigrationEngine.RunDryRun(
+                BuildSourceModel(),
+                options,
+                new[] { clearedPrefabPath },
+                null);
+            Assert.That(clearedDry.Succeeded, Is.True, string.Join("\n", clearedDry.Errors));
+
+            string mutatedCrlfYaml = File.ReadAllText(clearedFullPath)
+                .Replace("mTerm: UI/Menu/Title\r\n", "mTerm:\r\n");
+            Assert.That(mutatedCrlfYaml.Contains("mTerm:\r\n"), Is.True);
+            File.WriteAllText(clearedFullPath, mutatedCrlfYaml, new UTF8Encoding(false));
+            AssetDatabase.ImportAsset(clearedPrefabPath, ImportAssetOptions.ForceUpdate);
+
+            MigrationResult clearedResult = MigrationEngine.Execute(BuildSourceModel(), options, clearedDry.Plan);
+            Assert.That(clearedResult.Succeeded, Is.True, string.Join("\n", clearedResult.Errors));
+            Assert.That(File.ReadAllText(clearedFullPath).Contains("--- !u!114 &9201"), Is.True,
+                "Clearing mTerm to empty in CRLF YAML must keep the I2 component in place.");
+            Assert.That(clearedResult.ManualReviewItems.Any(item =>
+                item.Category == ManualReviewCategory.MissingComponentTarget &&
+                item.Severity == ManualReviewSeverity.ActionRequired &&
+                item.Details.Contains("expected 'UI/Menu/Title', found ''")), Is.True,
+                "Clearing mTerm to empty in CRLF YAML must emit an ActionRequired drift review.");
+
+            GameObject clearedContents = PrefabUtility.LoadPrefabContents(clearedPrefabPath);
+            try
+            {
+                Transform title = FindChild(clearedContents.transform, "ClearedCrlfTarget/Title");
+                Assert.That(title.GetComponent<LocalizeStringEvent>(), Is.Null,
+                    "No localizer may be wired when the CRLF YAML term was cleared to empty after preview.");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(clearedContents);
+            }
+        }
+
+        [Test]
         public void Execute_ReportOutputDirectoryPointsAtFile_FailsBeforeWritingAssets()
         {
             Directory.CreateDirectory(_reportDirectory);

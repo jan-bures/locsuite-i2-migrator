@@ -277,7 +277,7 @@ namespace LocSuite.I2Migrator.Editor.Execution
             {
                 List<ManualReviewItem> runtimeReviewItems = new List<ManualReviewItem>();
 
-                LocaleProvisioner.EnsureLocalizationSettings(effectiveOptions, result.CreatedLocaleAssets);
+                LocaleProvisioner.EnsureLocalizationSettings(effectiveOptions, null);
                 List<Locale> activeLocales = LocaleProvisioner.ProvisionLocales(
                     plan,
                     effectiveOptions,

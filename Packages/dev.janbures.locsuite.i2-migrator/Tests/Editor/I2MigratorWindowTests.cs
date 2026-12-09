@@ -571,16 +571,18 @@ namespace LocSuite.I2Migrator.Editor.Tests
             AssetDatabase.CreateFolder(_tempRoot, "ExternalTables");
             string externalFolder = _tempRoot + "/ExternalTables";
 
-            SharedTableData shared = ScriptableObject.CreateInstance<SharedTableData>();
-            shared.TableCollectionName = "UI";
-            shared.AddKey("Menu/Play");
-            AssetDatabase.CreateAsset(shared, externalFolder + "/UI Shared Data.asset");
+            Locale externalEnLocale = Locale.CreateLocale(new LocaleIdentifier("en"));
+            AssetDatabase.CreateAsset(externalEnLocale, externalFolder + "/ExternalEnLocale.asset");
 
-            StringTable table = ScriptableObject.CreateInstance<StringTable>();
-            table.SharedData = shared;
-            table.LocaleIdentifier = new LocaleIdentifier("en");
+            StringTableCollection externalCollection = LocalizationEditorSettings.CreateStringTableCollection(
+                "UI",
+                externalFolder,
+                new List<Locale> { externalEnLocale });
+            StringTable table = externalCollection.GetTable(new LocaleIdentifier("en")) as StringTable;
+            Assert.NotNull(table);
             table.AddEntry("Menu/Play", "OldPlay");
-            AssetDatabase.CreateAsset(table, externalFolder + "/UI_en.asset");
+            EditorUtility.SetDirty(table);
+            EditorUtility.SetDirty(externalCollection.SharedData);
             AssetDatabase.SaveAssets();
 
             I2MigratorWindow window = OpenWindow();
@@ -588,6 +590,19 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
             window.RunDryRunPreview();
             Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            bool reusedUiTable = false;
+            for (int i = 0; i < window.LastDryRunResult.Plan.Tables.Count; i++)
+            {
+                PlannedTableAction plannedTable = window.LastDryRunResult.Plan.Tables[i];
+                if (plannedTable != null &&
+                    plannedTable.TableName == "UI" &&
+                    plannedTable.Action == TableActionKind.Reuse)
+                {
+                    reusedUiTable = true;
+                    break;
+                }
+            }
+            Assert.That(reusedUiTable, Is.True, "Planner must reuse the external StringTableCollection outside OutputDirectory.");
             Assert.That(window.IsPreviewCurrent(), Is.True);
             Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
 
