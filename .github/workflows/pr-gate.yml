@@ -1,0 +1,134 @@
+name: PR Gate
+
+# Fast, secret-free gate for pull requests. Runs ONLY checks that are safe
+# on untrusted fork PRs: YAML/PowerShell syntax validation, the static
+# release-candidate gate, the pure-C# NUnit suite (no Unity required), and a
+# smoke test of the Unity log/XML evaluator. No secrets, no Unity license,
+# no self-hosted or paid runners.
+#
+# NOTE: never use pull_request_target here - fork PR code must never run
+# with access to repository secrets.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-free-checks:
+    name: Secret-free checks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 - <<'PY'
+          import glob, sys, yaml
+          files = sorted(glob.glob('.github/workflows/*.yml') + glob.glob('.github/workflows/*.yaml'))
+          if not files:
+              print('No workflow files found', file=sys.stderr)
+              sys.exit(1)
+          for path in files:
+              with open(path, 'r', encoding='utf-8') as fh:
+                  yaml.safe_load(fh)
+              print(f'OK: {path}')
+          PY
+
+      - name: Parse-check PowerShell scripts (AST)
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem -Path scripts -Filter *.ps1 -File | ForEach-Object {
+              $tokens = $null
+              $errors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+              if ($errors -and $errors.Count -gt 0) {
+                  $failed = $true
+                  foreach ($e in $errors) { Write-Host "PARSE ERROR $($_.Name): $($e.Message)" }
+              } else {
+                  Write-Host "OK: $($_.Name)"
+              }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Pure-C# unit tests (no Unity required)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1 -Configuration Release
+
+      - name: Evaluator gate smoke test (synthetic fixtures)
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'evaluator-smoke'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+          # Passing fixture: clean NUnit XML + clean log.
+          $passXml = Join-Path $work 'pass.xml'
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <test-run type="TestRun" result="Passed" total="3" passed="3" failed="0" skipped="0" inconclusive="0">
+            <test-suite type="Assembly" name="LocSuite.I2Migrator.Editor.Tests.dll" result="Passed" total="3" passed="3" failed="0">
+              <test-case fullname="LocSuite.I2Migrator.Editor.Tests.DemoTests.T1" result="Passed" />
+            </test-suite>
+          </test-run>
+          '@ | Set-Content -LiteralPath $passXml -Encoding UTF8
+          $passLog = Join-Path $work 'pass.log'
+          "Unity Editor log - everything nominal." | Set-Content -LiteralPath $passLog -Encoding UTF8
+
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $passXml -LogPath $passLog -UnityExitCode 0
+          if ($LASTEXITCODE -ne 0) { throw "Evaluator smoke test: clean fixture was rejected" }
+
+          # Failing fixture: one failed test must be rejected.
+          $failXml = Join-Path $work 'fail.xml'
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <test-run type="TestRun" result="Failed" total="3" passed="2" failed="1" skipped="0" inconclusive="0">
+            <test-suite type="Assembly" name="LocSuite.I2Migrator.Editor.Tests.dll" result="Failed" total="3" passed="2" failed="1">
+              <test-case fullname="LocSuite.I2Migrator.Editor.Tests.DemoTests.T2" result="Failed" />
+            </test-suite>
+          </test-run>
+          '@ | Set-Content -LiteralPath $failXml -Encoding UTF8
+
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $failXml -LogPath $passLog -UnityExitCode 0
+          if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: failing fixture was accepted" }
+
+          # Warning fixture: a compiler warning in the log must be rejected.
+          $warnLog = Join-Path $work 'warn.log'
+          "Assets/Foo.cs(10,5): warning CS0618: 'X' is obsolete" | Set-Content -LiteralPath $warnLog -Encoding UTF8
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $passXml -LogPath $warnLog -UnityExitCode 0
+          if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: warning fixture was accepted" }
+
+          Write-Host "Evaluator smoke test: PASS (clean accepted, failure + warning rejected)"
+
+  release-rc-gate:
+    name: Static release-candidate gate (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # verify-release-rc.ps1 uses Windows-style paths (Join-Path with '\\'
+      # segments) and is intentionally run on windows-latest only.
+      # -AllowDirty skips the clean-git-status check, which is unreliable on
+      # hosted checkouts due to autocrlf normalization; all content checks
+      # still run.
+      - name: Verify release RC (static + clean-room rules)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty
