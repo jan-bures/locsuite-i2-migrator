@@ -63,6 +63,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             string sourceDirectory = Path.Combine(Path.GetTempPath(), "LocSuiteCliSources_" + guid);
             Directory.CreateDirectory(_fullTempRoot);
             Directory.CreateDirectory(sourceDirectory);
+            AssetDatabase.Refresh();
 
             _sourcePath = Path.Combine(sourceDirectory, "source.csv");
             _reviewSourcePath = Path.Combine(sourceDirectory, "review-source.csv");

@@ -224,7 +224,16 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 string next = current + "/" + parts[i];
                 if (!AssetDatabase.IsValidFolder(next))
                 {
-                    AssetDatabase.CreateFolder(current, parts[i]);
+                    string fullNext = Path.Combine(Directory.GetCurrentDirectory(), next.Replace('/', Path.DirectorySeparatorChar));
+                    if (Directory.Exists(fullNext))
+                    {
+                        AssetDatabase.Refresh();
+                    }
+
+                    if (!AssetDatabase.IsValidFolder(next))
+                    {
+                        AssetDatabase.CreateFolder(current, parts[i]);
+                    }
                 }
 
                 current = next;
