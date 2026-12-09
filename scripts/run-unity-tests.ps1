@@ -140,7 +140,7 @@ function Read-LogLinesShared {
                     while (-not $sr.EndOfStream) {
                         $list.Add($sr.ReadLine())
                     }
-                    return $list.ToArray()
+                    return ,$list.ToArray()
                 } finally {
                     $sr.Dispose()
                 }
@@ -274,7 +274,7 @@ function Invoke-TestRunEvaluation {
 
     if (Test-Path -LiteralPath $LogPath) {
         try {
-            $lines = Read-LogLinesShared -Path $LogPath
+            $lines = @(Read-LogLinesShared -Path $LogPath)
             for ($i = 0; $i -lt $lines.Length; $i++) {
                 $line = $lines[$i]
 
