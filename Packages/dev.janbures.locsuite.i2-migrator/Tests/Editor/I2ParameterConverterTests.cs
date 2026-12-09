@@ -71,16 +71,38 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Convert_DoesNotPromoteRawFieldSyntax()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("Hello {PLAYER}");
+
+            Assert.That(result.ConvertedText, Is.EqualTo("Hello {PLAYER}"));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems, Is.Empty);
+        }
+
+        [Test]
+        public void Convert_DoesNotPromoteRawDottedFieldSyntax()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("{player.name} joined");
+
+            Assert.That(result.ConvertedText, Is.EqualTo("{player.name} joined"));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(result.ReviewItems, Is.Empty);
+        }
+
+        [Test]
         public void Convert_IsIdempotent_ForExistingSmartStrings()
         {
-            ParameterConversionResult first = I2ParameterConverter.Convert("Hello {PLAYER}");
+            ParameterConversionResult first = I2ParameterConverter.Convert("Hello {PLAYER}", null, null, null, true);
 
             Assert.That(first.ConvertedText, Is.EqualTo("Hello {PLAYER}"));
             Assert.That(first.IsSmart, Is.True);
             CollectionAssert.AreEqual(new[] { "PLAYER" }, first.ParameterNames);
             Assert.That(first.ReviewItems, Is.Empty);
 
-            ParameterConversionResult second = I2ParameterConverter.Convert(first.ConvertedText);
+            ParameterConversionResult second = I2ParameterConverter.Convert(first.ConvertedText, null, null, null, first.IsSmart);
 
             Assert.That(second.ConvertedText, Is.EqualTo(first.ConvertedText));
             Assert.That(second.IsSmart, Is.True);
@@ -92,9 +114,15 @@ namespace LocSuite.I2Migrator.Editor.Tests
         public void Convert_IsStable_WhenRunTwiceOnConvertedText()
         {
             ParameterConversionResult first = I2ParameterConverter.Convert("{[" + "PLAYER" + "]} has {[" + "COUNT" + "]} apples");
-            ParameterConversionResult second = I2ParameterConverter.Convert(first.ConvertedText);
+            ParameterConversionResult second = I2ParameterConverter.Convert(
+                first.ConvertedText,
+                null,
+                null,
+                null,
+                first.IsSmart);
 
             Assert.That(second.ConvertedText, Is.EqualTo(first.ConvertedText));
+            Assert.That(second.IsSmart, Is.True);
             Assert.That(second.ReviewItems, Is.Empty);
             CollectionAssert.AreEqual(first.ParameterNames, second.ParameterNames);
         }
@@ -102,7 +130,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [Test]
         public void Convert_DetectsNumericSmartFields()
         {
-            ParameterConversionResult result = I2ParameterConverter.Convert("Level {0} of {1:N0}");
+            ParameterConversionResult result = I2ParameterConverter.Convert("Level {0} of {1:N0}", null, null, null, true);
 
             Assert.That(result.ConvertedText, Is.EqualTo("Level {0} of {1:N0}"));
             Assert.That(result.IsSmart, Is.True);
@@ -113,7 +141,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [Test]
         public void Convert_DetectsExistingFieldWithFormatSpecifier()
         {
-            ParameterConversionResult result = I2ParameterConverter.Convert("{POINTS:N0} pts");
+            ParameterConversionResult result = I2ParameterConverter.Convert("{POINTS:N0} pts", null, null, null, true);
 
             Assert.That(result.ConvertedText, Is.EqualTo("{POINTS:N0} pts"));
             Assert.That(result.IsSmart, Is.True);
@@ -190,6 +218,50 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Convert_BlocksPromotion_WhenMixedWithNestedParameter()
+        {
+            const string input = "{[OK]} {[{[INNER]}]}";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(
+                result.ReviewItems.Count(item =>
+                    item.Category == ManualReviewCategory.NestedParameter &&
+                    item.Severity == ManualReviewSeverity.ActionRequired),
+                Is.EqualTo(1));
+            Assert.That(
+                result.ReviewItems.Count(item =>
+                    item.Category == ManualReviewCategory.ComplexParameter &&
+                    item.Severity == ManualReviewSeverity.Warning),
+                Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Convert_BlocksPromotion_WhenMixedWithComplexParameter()
+        {
+            const string input = "{[OK]} {[A:N0]}";
+
+            ParameterConversionResult result = I2ParameterConverter.Convert(input);
+
+            Assert.That(result.ConvertedText, Is.EqualTo(input));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ParameterNames, Is.Empty);
+            Assert.That(
+                result.ReviewItems.Count(item =>
+                    item.Category == ManualReviewCategory.ComplexParameter &&
+                    item.Severity == ManualReviewSeverity.ActionRequired),
+                Is.EqualTo(1));
+            Assert.That(
+                result.ReviewItems.Count(item =>
+                    item.Category == ManualReviewCategory.ComplexParameter &&
+                    item.Severity == ManualReviewSeverity.Warning),
+                Is.EqualTo(1));
+        }
+
+        [Test]
         public void Convert_FlagsParameterNamesWithSpaces()
         {
             ParameterConversionResult result = I2ParameterConverter.Convert("Hello {[FIRST NAME]}");
@@ -249,13 +321,36 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [Test]
         public void Convert_EscapesStrayClosingBrace_WhenTextBecomesSmart()
         {
-            ParameterConversionResult result = I2ParameterConverter.Convert("{PLAYER}}");
+            ParameterConversionResult result = I2ParameterConverter.Convert("{[PLAYER]}}");
 
             Assert.That(result.IsSmart, Is.True);
             Assert.That(result.ConvertedText, Is.EqualTo("{PLAYER}}}"));
             Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
             Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.ComplexParameter));
             Assert.That(result.ReviewItems[0].Severity, Is.EqualTo(ManualReviewSeverity.Warning));
+        }
+
+        [Test]
+        public void Convert_EscapesLiteralBackslash_WhenTextBecomesSmart()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(@"{[PLAYER]} at C:\temp");
+
+            Assert.That(result.IsSmart, Is.True);
+            Assert.That(result.ConvertedText, Is.EqualTo(@"{PLAYER} at C:\\temp"));
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Category, Is.EqualTo(ManualReviewCategory.ComplexParameter));
+            Assert.That(result.ReviewItems[0].Severity, Is.EqualTo(ManualReviewSeverity.Warning));
+            StringAssert.Contains("backslash", result.ReviewItems[0].Details);
+        }
+
+        [Test]
+        public void Convert_DoesNotEscapeLiteralBraces_WhenNothingIsPromoted()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("100% {literal} done");
+
+            Assert.That(result.ConvertedText, Is.EqualTo("100% {literal} done"));
+            Assert.That(result.IsSmart, Is.False);
+            Assert.That(result.ReviewItems, Is.Empty);
         }
 
         [Test]
@@ -358,6 +453,65 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(result.IsSmart, Is.False);
             Assert.That(result.ConvertedText, Is.EqualTo("{[BROKEN]"));
+        }
+
+        [Test]
+        public void Convert_SmartInput_ConvertsLeftoverI2Parameters()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "Hi {[NAME]} {player.name}",
+                null,
+                null,
+                null,
+                true);
+
+            Assert.That(result.ConvertedText, Is.EqualTo("Hi {NAME} {player.name}"));
+            Assert.That(result.IsSmart, Is.True);
+            CollectionAssert.AreEqual(new[] { "NAME", "player" }, result.ParameterNames);
+            Assert.That(result.ReviewItems, Is.Empty);
+        }
+
+        [Test]
+        public void Convert_SmartInput_EscapesStrayBraces()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert("100% { done", null, null, null, true);
+
+            Assert.That(result.IsSmart, Is.True);
+            Assert.That(result.ConvertedText, Is.EqualTo("100% {{ done"));
+            Assert.That(result.ReviewItems.Count, Is.EqualTo(1));
+            Assert.That(result.ReviewItems[0].Severity, Is.EqualTo(ManualReviewSeverity.Warning));
+        }
+
+        [Test]
+        public void Convert_SmartInput_PreservesPluralAndEscapedBraces()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "{count:plural:one|other} {{literal}}",
+                null,
+                null,
+                null,
+                true);
+
+            Assert.That(result.IsSmart, Is.True);
+            Assert.That(result.ConvertedText, Is.EqualTo("{count:plural:one|other} {{literal}}"));
+            CollectionAssert.AreEqual(new[] { "count" }, result.ParameterNames);
+            Assert.That(result.ReviewItems, Is.Empty);
+        }
+
+        [Test]
+        public void Convert_SmartInput_PreservesIndexedAndNestedSelectors()
+        {
+            ParameterConversionResult result = I2ParameterConverter.Convert(
+                "{items[0]} and {0:N0}",
+                null,
+                null,
+                null,
+                true);
+
+            Assert.That(result.IsSmart, Is.True);
+            Assert.That(result.ConvertedText, Is.EqualTo("{items[0]} and {0:N0}"));
+            CollectionAssert.AreEqual(new[] { "items", "0" }, result.ParameterNames);
+            Assert.That(result.ReviewItems, Is.Empty);
         }
     }
 }

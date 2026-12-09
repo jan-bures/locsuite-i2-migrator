@@ -28,6 +28,12 @@ namespace LocSuite.I2Migrator.Editor.Parsing
     /// Converts I2 Localization parameter syntax (<c>{[PARAM]}</c>) into Unity Smart String
     /// fields (<c>{PARAM}</c>) and flags constructs that cannot be converted automatically.
     /// </summary>
+    /// <remarks>
+    /// Only <c>{[PARAM]}</c> is an I2 parameter; a bare <c>{name}</c> in raw I2 text is literal
+    /// text and is never promoted. When any <c>{[...]}</c> construct in a term cannot be
+    /// converted, the whole term is left un-promoted so a partially converted Smart String can
+    /// never reach <c>SmartFormatter</c>.
+    /// </remarks>
     public static class I2ParameterConverter
     {
         private static readonly Regex PluralTagPattern = new Regex(
@@ -42,165 +48,490 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             "\\[i2s_[^\\]]*\\]",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        private static readonly char[] SmartSelectorDelimiters = new[] { ':', '(' };
+
         /// <summary>
-        /// Converts one I2 translation. Null or empty input returns an empty result.
-        /// Already-converted Smart Strings are returned unchanged and reported as smart.
+        /// Converts one translation. Null or empty input returns an empty result.
         /// </summary>
+        /// <param name="input">The translation text to convert.</param>
+        /// <param name="termKey">Optional term key used to populate review items.</param>
+        /// <param name="localeCode">Optional locale code used to populate review items.</param>
+        /// <param name="sourcePath">Optional source path used to populate review items.</param>
+        /// <param name="inputIsSmart">
+        /// True when <paramref name="input"/> is already a Unity Smart String (for example the
+        /// output of an earlier conversion pass). Existing SmartFormat syntax is preserved.
+        /// </param>
         public static ParameterConversionResult Convert(
             string input,
             string termKey = null,
             string localeCode = null,
-            string sourcePath = null)
+            string sourcePath = null,
+            bool inputIsSmart = false)
         {
             ParameterConversionResult result = new ParameterConversionResult();
             if (string.IsNullOrEmpty(input))
             {
                 result.ConvertedText = input ?? string.Empty;
+                result.IsSmart = inputIsSmart;
                 return result;
             }
 
             CollectTagReviews(input, termKey, localeCode, sourcePath, result.ReviewItems);
+            return inputIsSmart
+                ? ConvertSmartInput(input, termKey, localeCode, sourcePath, result)
+                : ConvertRawInput(input, termKey, localeCode, sourcePath, result);
+        }
 
-            List<OutputPart> parts = new List<OutputPart>();
-            List<string> parameterNames = new List<string>();
-            bool isSmart = false;
-            int index = 0;
+        private static ParameterConversionResult ConvertRawInput(
+            string input,
+            string termKey,
+            string localeCode,
+            string sourcePath,
+            ParameterConversionResult result)
+        {
+            List<Token> tokens = Tokenize(input, false);
 
-            while (index < input.Length)
+            List<Token> unresolved = new List<Token>();
+            List<Token> parameters = new List<Token>();
+            for (int i = 0; i < tokens.Count; i++)
             {
-                char c = input[index];
-
-                if (c == '{')
+                if (tokens[i].Kind == PartKind.UnresolvedI2)
                 {
-                    if (index + 1 < input.Length && input[index + 1] == '{')
-                    {
-                        parts.Add(OutputPart.Literal("{{"));
-                        index += 2;
-                        continue;
-                    }
+                    unresolved.Add(tokens[i]);
+                }
+                else if (tokens[i].Kind == PartKind.I2Parameter)
+                {
+                    parameters.Add(tokens[i]);
+                }
+            }
 
-                    if (index + 1 < input.Length && input[index + 1] == '[')
-                    {
-                        int parameterEnd = FindParameterEnd(input, index);
-                        if (parameterEnd < 0)
-                        {
-                            parts.Add(OutputPart.Stray("{"));
-                            index++;
-                            continue;
-                        }
-
-                        string inner = input.Substring(index + 2, parameterEnd - (index + 2));
-                        string original = input.Substring(index, parameterEnd + 2 - index);
-
-                        if (inner.IndexOf("{[", StringComparison.Ordinal) >= 0)
-                        {
-                            result.ReviewItems.Add(CreateReview(
-                                ManualReviewCategory.NestedParameter,
-                                ManualReviewSeverity.ActionRequired,
-                                sourcePath,
-                                termKey,
-                                localeCode,
-                                original,
-                                "Rewrite the nested parameter as a single Smart String field or precompute it in code.",
-                                "I2 nested parameter syntax cannot be expressed as one Unity Smart String field."));
-                            parts.Add(OutputPart.Literal(original));
-                        }
-                        else if (IsValidIdentifier(inner))
-                        {
-                            parts.Add(OutputPart.Literal("{" + inner + "}"));
-                            AddParameterName(parameterNames, inner);
-                            isSmart = true;
-                        }
-                        else
-                        {
-                            result.ReviewItems.Add(CreateReview(
-                                ManualReviewCategory.ComplexParameter,
-                                ManualReviewSeverity.ActionRequired,
-                                sourcePath,
-                                termKey,
-                                localeCode,
-                                original,
-                                "Replace the complex I2 parameter with a plain Smart String field name (letters, digits, underscore).",
-                                "I2 parameter syntax is not compatible with Unity Smart Strings."));
-                            parts.Add(OutputPart.Literal(original));
-                        }
-
-                        index = parameterEnd + 2;
-                        continue;
-                    }
-
-                    int smartEnd = FindSmartFieldEnd(input, index);
-                    if (smartEnd >= 0)
-                    {
-                        string field = input.Substring(index, smartEnd + 1 - index);
-                        parts.Add(OutputPart.Literal(field));
-                        string baseName = GetSmartFieldBaseName(field);
-                        AddParameterName(parameterNames, baseName);
-                        isSmart = true;
-                        index = smartEnd + 1;
-                        continue;
-                    }
-
-                    parts.Add(OutputPart.Stray("{"));
-                    index++;
-                    continue;
+            if (unresolved.Count > 0)
+            {
+                for (int i = 0; i < unresolved.Count; i++)
+                {
+                    Token token = unresolved[i];
+                    result.ReviewItems.Add(CreateReview(
+                        token.Category,
+                        ManualReviewSeverity.ActionRequired,
+                        sourcePath,
+                        termKey,
+                        localeCode,
+                        token.Text,
+                        token.Category == ManualReviewCategory.NestedParameter
+                            ? "Rewrite the nested parameter as a single Smart String field or precompute it in code."
+                            : "Replace the complex I2 parameter with a plain Smart String field name (letters, digits, underscore).",
+                        token.Category == ManualReviewCategory.NestedParameter
+                            ? "I2 nested parameter syntax cannot be expressed as one Unity Smart String field."
+                            : "I2 parameter syntax is not compatible with Unity Smart Strings."));
                 }
 
-                if (c == '}')
+                if (parameters.Count > 0)
                 {
-                    if (index + 1 < input.Length && input[index + 1] == '}')
-                    {
-                        parts.Add(OutputPart.Literal("}}"));
-                        index += 2;
-                        continue;
-                    }
-
-                    parts.Add(OutputPart.Stray("}"));
-                    index++;
-                    continue;
+                    result.ReviewItems.Add(CreateReview(
+                        ManualReviewCategory.ComplexParameter,
+                        ManualReviewSeverity.Warning,
+                        sourcePath,
+                        termKey,
+                        localeCode,
+                        parameters[0].Text,
+                        "Resolve the flagged parameters first, then run the conversion again.",
+                        "The valid parameters in this term were held back because another parameter in the same term cannot be converted; promoting this term would produce a broken Smart String."));
                 }
 
-                int runStart = index;
-                while (index < input.Length && input[index] != '{' && input[index] != '}')
-                {
-                    index++;
-                }
+                result.ConvertedText = input;
+                result.IsSmart = false;
+                return result;
+            }
 
-                parts.Add(OutputPart.Literal(input.Substring(runStart, index - runStart)));
+            if (parameters.Count == 0)
+            {
+                result.ConvertedText = input;
+                result.IsSmart = false;
+                return result;
             }
 
             StringBuilder builder = new StringBuilder();
-            for (int i = 0; i < parts.Count; i++)
+            for (int i = 0; i < tokens.Count; i++)
             {
-                OutputPart part = parts[i];
-                if (!part.IsStray)
+                Token token = tokens[i];
+                switch (token.Kind)
                 {
-                    builder.Append(part.Text);
+                    case PartKind.I2Parameter:
+                        builder.Append(token.Replacement);
+                        AddParameterName(result.ParameterNames, token.Name);
+                        break;
+
+                    case PartKind.EscapedLiteral:
+                        builder.Append(token.Text);
+                        break;
+
+                    case PartKind.Literal:
+                        AppendEscapedRawText(builder, token.Text, termKey, localeCode, sourcePath, result);
+                        break;
+
+                    case PartKind.StrayBrace:
+                        builder.Append(token.Text == "{" ? "{{" : "}}");
+                        result.ReviewItems.Add(CreateReview(
+                            ManualReviewCategory.ComplexParameter,
+                            ManualReviewSeverity.Warning,
+                            sourcePath,
+                            termKey,
+                            localeCode,
+                            token.Text,
+                            "The literal brace was escaped automatically so SmartFormat does not throw at runtime.",
+                            "Unescaped single braces are invalid in Unity Smart Strings; they were escaped to '{{' or '}}'."));
+                        break;
+
+                    default:
+                        builder.Append(token.Text);
+                        break;
+                }
+            }
+
+            result.ConvertedText = builder.ToString();
+            result.IsSmart = true;
+            return result;
+        }
+
+        private static ParameterConversionResult ConvertSmartInput(
+            string input,
+            string termKey,
+            string localeCode,
+            string sourcePath,
+            ParameterConversionResult result)
+        {
+            List<Token> tokens = Tokenize(input, true);
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                Token token = tokens[i];
+                switch (token.Kind)
+                {
+                    case PartKind.I2Parameter:
+                        builder.Append(token.Replacement);
+                        AddParameterName(result.ParameterNames, token.Name);
+                        break;
+
+                    case PartKind.Field:
+                        builder.Append(token.Text);
+                        AddParameterName(result.ParameterNames, token.Name);
+                        break;
+
+                    case PartKind.UnresolvedI2:
+                        builder.Append(EscapeAllBraces(token.Text));
+                        result.ReviewItems.Add(CreateReview(
+                            token.Category,
+                            ManualReviewSeverity.ActionRequired,
+                            sourcePath,
+                            termKey,
+                            localeCode,
+                            token.Text,
+                            token.Category == ManualReviewCategory.NestedParameter
+                                ? "Rewrite the nested parameter as a single Smart String field or precompute it in code."
+                                : "Replace the complex I2 parameter with a plain Smart String field name (letters, digits, underscore).",
+                            "The construct was escaped as literal text so it cannot break SmartFormat at runtime."));
+                        break;
+
+                    case PartKind.StrayBrace:
+                        builder.Append(token.Text == "{" ? "{{" : "}}");
+                        result.ReviewItems.Add(CreateReview(
+                            ManualReviewCategory.ComplexParameter,
+                            ManualReviewSeverity.Warning,
+                            sourcePath,
+                            termKey,
+                            localeCode,
+                            token.Text,
+                            "The literal brace was escaped automatically so SmartFormat does not throw at runtime.",
+                            "Unescaped single braces are invalid in Unity Smart Strings; they were escaped to '{{' or '}}'."));
+                        break;
+
+                    default:
+                        builder.Append(token.Text);
+                        break;
+                }
+            }
+
+            result.ConvertedText = builder.ToString();
+            result.IsSmart = true;
+            return result;
+        }
+
+        private static void AppendEscapedRawText(
+            StringBuilder builder,
+            string text,
+            string termKey,
+            string localeCode,
+            string sourcePath,
+            ParameterConversionResult result)
+        {
+            bool escapedBackslash = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\\')
+                {
+                    // SmartSettings.ConvertCharacterStringLiterals defaults to true, so a lone
+                    // backslash would turn into a TAB (or eat the next character).
+                    builder.Append("\\\\");
+                    escapedBackslash = true;
                     continue;
                 }
 
-                if (!isSmart)
-                {
-                    builder.Append(part.Text);
-                    continue;
-                }
+                builder.Append(c);
+            }
 
-                builder.Append(part.Text == "{" ? "{{" : "}}");
+            if (escapedBackslash)
+            {
                 result.ReviewItems.Add(CreateReview(
                     ManualReviewCategory.ComplexParameter,
                     ManualReviewSeverity.Warning,
                     sourcePath,
                     termKey,
                     localeCode,
-                    part.Text,
-                    "The literal brace was escaped automatically so SmartFormat does not throw at runtime.",
-                    "Unescaped single braces are invalid in Unity Smart Strings; they were escaped to '{{' or '}}'."));
+                    text.Trim(),
+                    "Keep the doubled backslash (or disable character literal conversion) so the text renders unchanged.",
+                    "Literal backslashes were doubled because Unity Smart Strings convert character literals such as '\\t' by default."));
+            }
+        }
+
+        private static string EscapeAllBraces(string text)
+        {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '{')
+                {
+                    builder.Append("{{");
+                }
+                else if (c == '}')
+                {
+                    builder.Append("}}");
+                }
+                else
+                {
+                    builder.Append(c);
+                }
             }
 
-            result.ConvertedText = builder.ToString();
-            result.IsSmart = isSmart;
-            result.ParameterNames = parameterNames;
-            return result;
+            return builder.ToString();
+        }
+
+        private static List<Token> Tokenize(string input, bool inputIsSmart)
+        {
+            List<Token> tokens = new List<Token>();
+            StringBuilder literal = new StringBuilder();
+            int index = 0;
+
+            while (index < input.Length)
+            {
+                char c = input[index];
+
+                if (c == '{' && index + 1 < input.Length && input[index + 1] == '{')
+                {
+                    FlushLiteral(tokens, literal);
+                    tokens.Add(Token.Create(PartKind.EscapedLiteral, "{{"));
+                    index += 2;
+                    continue;
+                }
+
+                if (c == '}' && index + 1 < input.Length && input[index + 1] == '}')
+                {
+                    FlushLiteral(tokens, literal);
+                    tokens.Add(Token.Create(PartKind.EscapedLiteral, "}}"));
+                    index += 2;
+                    continue;
+                }
+
+                if (c == '{' && index + 1 < input.Length && input[index + 1] == '[')
+                {
+                    FlushLiteral(tokens, literal);
+                    int parameterEnd = FindParameterEnd(input, index);
+                    if (parameterEnd < 0)
+                    {
+                        tokens.Add(Token.Create(PartKind.StrayBrace, "{"));
+                        index++;
+                        continue;
+                    }
+
+                    string inner = input.Substring(index + 2, parameterEnd - (index + 2));
+                    string original = input.Substring(index, parameterEnd + 2 - index);
+                    if (inner.IndexOf("{[", StringComparison.Ordinal) >= 0)
+                    {
+                        tokens.Add(Token.Create(
+                            PartKind.UnresolvedI2,
+                            original,
+                            null,
+                            null,
+                            ManualReviewCategory.NestedParameter));
+                    }
+                    else if (IsValidIdentifier(inner))
+                    {
+                        tokens.Add(Token.Create(
+                            PartKind.I2Parameter,
+                            original,
+                            inner,
+                            "{" + inner + "}",
+                            ManualReviewCategory.ComplexParameter));
+                    }
+                    else
+                    {
+                        tokens.Add(Token.Create(
+                            PartKind.UnresolvedI2,
+                            original,
+                            null,
+                            null,
+                            ManualReviewCategory.ComplexParameter));
+                    }
+
+                    index = parameterEnd + 2;
+                    continue;
+                }
+
+                if (c == '{')
+                {
+                    if (inputIsSmart)
+                    {
+                        int end = FindSmartPlaceholderEnd(input, index);
+                        if (end > index)
+                        {
+                            string field = input.Substring(index, end + 1 - index);
+                            string content = field.Substring(1, field.Length - 2);
+                            if (IsSmartSelector(content))
+                            {
+                                FlushLiteral(tokens, literal);
+                                tokens.Add(Token.Create(
+                                    PartKind.Field,
+                                    field,
+                                    GetBaseParameterName(content),
+                                    field,
+                                    ManualReviewCategory.ComplexParameter));
+                                index = end + 1;
+                                continue;
+                            }
+                        }
+                    }
+
+                    FlushLiteral(tokens, literal);
+                    tokens.Add(Token.Create(PartKind.StrayBrace, "{"));
+                    index++;
+                    continue;
+                }
+
+                if (c == '}')
+                {
+                    FlushLiteral(tokens, literal);
+                    tokens.Add(Token.Create(PartKind.StrayBrace, "}"));
+                    index++;
+                    continue;
+                }
+
+                literal.Append(c);
+                index++;
+            }
+
+            FlushLiteral(tokens, literal);
+            return tokens;
+        }
+
+        private static void FlushLiteral(List<Token> tokens, StringBuilder literal)
+        {
+            if (literal.Length == 0)
+            {
+                return;
+            }
+
+            tokens.Add(Token.Create(PartKind.Literal, literal.ToString()));
+            literal.Length = 0;
+        }
+
+        private static int FindSmartPlaceholderEnd(string text, int start)
+        {
+            int depth = 0;
+            for (int i = start; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\\' && i + 1 < text.Length)
+                {
+                    i++;
+                    continue;
+                }
+
+                if (c == '{')
+                {
+                    depth++;
+                    continue;
+                }
+
+                if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            return -1;
+        }
+
+        private static bool IsSmartSelector(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return false;
+            }
+
+            int split = content.IndexOfAny(SmartSelectorDelimiters);
+            string selector = split >= 0 ? content.Substring(0, split) : content;
+            if (selector.Length == 0)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < selector.Length; i++)
+            {
+                char c = selector[i];
+                bool allowed = (c >= 'a' && c <= 'z') ||
+                               (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9') ||
+                               c == '_' || c == '.' || c == '[' || c == ']' ||
+                               c == ',' || c == '-';
+                if (!allowed)
+                {
+                    return false;
+                }
+            }
+
+            char first = selector[0];
+            return (first >= 'a' && first <= 'z') ||
+                   (first >= 'A' && first <= 'Z') ||
+                   (first >= '0' && first <= '9') ||
+                   first == '_';
+        }
+
+        private static string GetBaseParameterName(string content)
+        {
+            int split = content.IndexOfAny(SmartSelectorDelimiters);
+            string selector = split >= 0 ? content.Substring(0, split) : content;
+            int end = 0;
+            while (end < selector.Length)
+            {
+                char c = selector[end];
+                bool allowed = (c >= 'a' && c <= 'z') ||
+                               (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9') ||
+                               c == '_';
+                if (!allowed)
+                {
+                    break;
+                }
+
+                end++;
+            }
+
+            return end > 0 ? selector.Substring(0, end) : string.Empty;
         }
 
         private static void CollectTagReviews(
@@ -325,61 +656,6 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return -1;
         }
 
-        private static int FindSmartFieldEnd(string text, int start)
-        {
-            int index = start + 1;
-            while (index < text.Length && text[index] != '}' && text[index] != '{')
-            {
-                index++;
-            }
-
-            if (index >= text.Length || text[index] != '}')
-            {
-                return -1;
-            }
-
-            string content = text.Substring(start + 1, index - start - 1);
-            return IsSmartFieldContent(content) ? index : -1;
-        }
-
-        private static bool IsSmartFieldContent(string content)
-        {
-            if (content.Length == 0)
-            {
-                return false;
-            }
-
-            int colon = content.IndexOf(':');
-            string name = colon >= 0 ? content.Substring(0, colon) : content;
-            if (!IsValidIdentifier(name) && !IsAllDigits(name))
-            {
-                return false;
-            }
-
-            if (colon >= 0)
-            {
-                string format = content.Substring(colon + 1);
-                if (format.Length == 0 || format.IndexOf('{') >= 0 || format.IndexOf('}') >= 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private static string GetSmartFieldBaseName(string field)
-        {
-            if (field.Length < 2)
-            {
-                return string.Empty;
-            }
-
-            string content = field.Substring(1, field.Length - 2);
-            int colon = content.IndexOf(':');
-            return colon >= 0 ? content.Substring(0, colon) : content;
-        }
-
         private static bool IsValidIdentifier(string value)
         {
             if (string.IsNullOrEmpty(value))
@@ -412,24 +688,6 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return true;
         }
 
-        private static bool IsAllDigits(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-            {
-                return false;
-            }
-
-            for (int i = 0; i < value.Length; i++)
-            {
-                if (value[i] < '0' || value[i] > '9')
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
         private static void AddParameterName(List<string> names, string name)
         {
             if (string.IsNullOrEmpty(name))
@@ -448,25 +706,43 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             names.Add(name);
         }
 
-        private struct OutputPart
+        private enum PartKind
         {
+            Literal = 0,
+            EscapedLiteral = 1,
+            Field = 2,
+            I2Parameter = 3,
+            UnresolvedI2 = 4,
+            StrayBrace = 5
+        }
+
+        private sealed class Token
+        {
+            public PartKind Kind;
+
             public string Text;
-            public bool IsStray;
 
-            public static OutputPart Literal(string text)
-            {
-                OutputPart part;
-                part.Text = text;
-                part.IsStray = false;
-                return part;
-            }
+            public string Name;
 
-            public static OutputPart Stray(string text)
+            public string Replacement;
+
+            public ManualReviewCategory Category;
+
+            public static Token Create(
+                PartKind kind,
+                string text,
+                string name = null,
+                string replacement = null,
+                ManualReviewCategory category = ManualReviewCategory.ComplexParameter)
             {
-                OutputPart part;
-                part.Text = text;
-                part.IsStray = true;
-                return part;
+                return new Token
+                {
+                    Kind = kind,
+                    Text = text ?? string.Empty,
+                    Name = name,
+                    Replacement = replacement,
+                    Category = category
+                };
             }
         }
     }

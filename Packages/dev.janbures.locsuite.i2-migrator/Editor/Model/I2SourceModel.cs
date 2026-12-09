@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace LocSuite.I2Migrator.Editor.Model
 {
@@ -12,7 +13,8 @@ namespace LocSuite.I2Migrator.Editor.Model
         YamlAsset = 1,
         YamlPrefab = 2,
         Csv = 3,
-        Tsv = 4
+        Tsv = 4,
+        YamlScene = 5
     }
 
     /// <summary>
@@ -44,7 +46,17 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>I2 language code, for example "zh-CN".</summary>
         public string Code { get; set; } = string.Empty;
 
-        /// <summary>Raw I2 language flags. Bit 0 marks a disabled language.</summary>
+        /// <summary>
+        /// True when a code was supplied explicitly by the source (YAML <c>Code</c> field or a
+        /// bracketed CSV header). False for bare CSV headers such as <c>English</c> and for YAML
+        /// languages without a <c>Code</c> field.
+        /// </summary>
+        public bool HasExplicitCode { get; set; } = true;
+
+        /// <summary>
+        /// Raw I2 language flags, one byte. YAML stores this as a decimal scalar; bit 0 marks a
+        /// disabled language.
+        /// </summary>
         public byte Flags { get; set; }
 
         /// <summary>True when I2 marks this language as disabled.</summary>
@@ -65,6 +77,13 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>The I2 term type.</summary>
         public I2TermType TermType { get; set; }
 
+        /// <summary>
+        /// True when the source supplied a valid term type. Implicit/missing/invalid values are
+        /// reported as <see cref="I2TermType.Text"/> with this flag set to <c>false</c> so merges
+        /// can prefer an explicit type from another source.
+        /// </summary>
+        public bool HasExplicitTermType { get; set; }
+
         /// <summary>Optional translator/developer description.</summary>
         public string Description { get; set; } = string.Empty;
 
@@ -74,7 +93,15 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// <summary>Touch/keyboard variant translations aligned with the language list.</summary>
         public List<string> TranslationsTouch { get; set; } = new List<string>();
 
-        /// <summary>Per-language I2 flags, one byte per language column.</summary>
+        /// <summary>
+        /// Per-language I2 flags, one byte per language column.
+        /// </summary>
+        /// <remarks>
+        /// I2 serializes these values inconsistently. A YAML scalar such as <c>00010000</c> is
+        /// read as a hex byte string (one byte per two hex digits), while a YAML sequence such as
+        /// <c>- 0</c> / <c>- 1</c> is read as one decimal byte per item. CSV/TSV exports carry no
+        /// flags, so the list is zero-filled to the language count there.
+        /// </remarks>
         public List<byte> Flags { get; set; } = new List<byte>();
 
         /// <summary>Marker for the parser that produced this entry ("yaml", "csv", "tsv").</summary>
@@ -109,6 +136,12 @@ namespace LocSuite.I2Migrator.Editor.Model
 
         /// <summary>Kind of source that produced this model.</summary>
         public I2SourceKind SourceKind { get; set; }
+
+        /// <summary>
+        /// Unity <c>fileID</c> of the source component inside its YAML file. Zero for
+        /// CSV/TSV exports and for in-memory content without a document header.
+        /// </summary>
+        public long ComponentFileId { get; set; }
 
         /// <summary>Language columns in source order.</summary>
         public List<I2LanguageEntry> Languages { get; set; } = new List<I2LanguageEntry>();
@@ -148,6 +181,12 @@ namespace LocSuite.I2Migrator.Editor.Model
         /// values only fill empty slots. Conflicts and duplicates are reported in
         /// <see cref="ParseWarnings"/> in a deterministic order.
         /// </summary>
+        /// <remarks>
+        /// A term only has labelled translation slots when its source declares language columns.
+        /// When one side declares languages and the other does not, the unlabeled positional
+        /// values of the side without languages are quarantined instead of being assigned to the
+        /// first language that is added; the drop is reported as a parse warning.
+        /// </remarks>
         public void MergeFrom(I2SourceModel other)
         {
             if (other == null)
@@ -158,6 +197,17 @@ namespace LocSuite.I2Migrator.Editor.Model
             if (ReferenceEquals(other, this))
             {
                 return;
+            }
+
+            bool thisHasNoLanguages = Languages.Count == 0;
+
+            if (thisHasNoLanguages && other.Languages.Count > 0)
+            {
+                QuarantinePositionalData(Terms);
+            }
+            else if (!thisHasNoLanguages && other.Languages.Count == 0)
+            {
+                WarnAboutPositionalData(other.Terms);
             }
 
             int[] columnMap = new int[other.Languages.Count];
@@ -177,7 +227,8 @@ namespace LocSuite.I2Migrator.Editor.Model
                     {
                         Name = incoming.Name ?? string.Empty,
                         Code = incoming.Code ?? string.Empty,
-                        Flags = incoming.Flags
+                        Flags = incoming.Flags,
+                        HasExplicitCode = incoming.HasExplicitCode
                     });
                     targetIndex = Languages.Count - 1;
                 }
@@ -187,6 +238,7 @@ namespace LocSuite.I2Migrator.Editor.Model
                     if (string.IsNullOrEmpty(existing.Code) && !string.IsNullOrEmpty(incoming.Code))
                     {
                         existing.Code = incoming.Code;
+                        existing.HasExplicitCode = true;
                     }
 
                     if (string.IsNullOrEmpty(existing.Name) && !string.IsNullOrEmpty(incoming.Name))
@@ -239,6 +291,125 @@ namespace LocSuite.I2Migrator.Editor.Model
             }
         }
 
+        private void QuarantinePositionalData(List<I2TermEntry> terms)
+        {
+            if (terms == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < terms.Count; i++)
+            {
+                I2TermEntry term = terms[i];
+                if (term == null)
+                {
+                    continue;
+                }
+
+                string dropped = DescribePositionalData(term);
+                if (dropped == null)
+                {
+                    continue;
+                }
+
+                term.Translations = new List<string>();
+                term.TranslationsTouch = new List<string>();
+                term.Flags = new List<byte>();
+                ParseWarnings.Add(
+                    "Term '" + (term.Term ?? string.Empty) + "' has positional " + dropped +
+                    " but the source declares no language columns; the values were dropped " +
+                    "instead of being assigned to the first merged language.");
+            }
+        }
+
+        private void WarnAboutPositionalData(List<I2TermEntry> terms)
+        {
+            if (terms == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < terms.Count; i++)
+            {
+                I2TermEntry term = terms[i];
+                if (term == null)
+                {
+                    continue;
+                }
+
+                string dropped = DescribePositionalData(term);
+                if (dropped == null)
+                {
+                    continue;
+                }
+
+                ParseWarnings.Add(
+                    "Term '" + (term.Term ?? string.Empty) + "' has positional " + dropped +
+                    " but its source declares no language columns; the values were dropped " +
+                    "instead of being assigned to the first existing language.");
+            }
+        }
+
+        private static string DescribePositionalData(I2TermEntry term)
+        {
+            List<string> parts = new List<string>();
+            if (HasAnyText(term.Translations))
+            {
+                parts.Add("translations");
+            }
+
+            if (HasAnyText(term.TranslationsTouch))
+            {
+                parts.Add("touch translations");
+            }
+
+            if (term.Flags != null && term.Flags.Count > 0)
+            {
+                parts.Add("flags");
+            }
+
+            if (parts.Count == 0)
+            {
+                return null;
+            }
+
+            if (parts.Count == 1)
+            {
+                return parts[0];
+            }
+
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i > 0)
+                {
+                    builder.Append(i == parts.Count - 1 ? " and " : ", ");
+                }
+
+                builder.Append(parts[i]);
+            }
+
+            return builder.ToString();
+        }
+
+        private static bool HasAnyText(List<string> values)
+        {
+            if (values == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < values.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(values[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private int FindLanguageIndex(I2LanguageEntry incoming)
         {
             for (int i = 0; i < Languages.Count; i++)
@@ -284,6 +455,7 @@ namespace LocSuite.I2Migrator.Editor.Model
             {
                 Term = incoming.Term ?? string.Empty,
                 TermType = incoming.TermType,
+                HasExplicitTermType = incoming.HasExplicitTermType,
                 Description = incoming.Description ?? string.Empty,
                 SourceOrigin = incoming.SourceOrigin ?? string.Empty
             };
@@ -323,11 +495,46 @@ namespace LocSuite.I2Migrator.Editor.Model
                     continue;
                 }
 
-                term.Translations[target] = GetAt(incoming.Translations, i);
-                term.TranslationsTouch[target] = GetAt(incoming.TranslationsTouch, i);
+                string translation = GetAt(incoming.Translations, i);
+                if (string.IsNullOrEmpty(term.Translations[target]))
+                {
+                    term.Translations[target] = translation;
+                }
+                else if (!string.IsNullOrEmpty(translation) &&
+                         !string.Equals(term.Translations[target], translation, StringComparison.Ordinal))
+                {
+                    ParseWarnings.Add(
+                        "Term '" + term.Term + "' has conflicting translations for language '" +
+                        DescribeLanguage(Languages[target]) + "' between sources; the first value was kept.");
+                }
+
+                string touch = GetAt(incoming.TranslationsTouch, i);
+                if (string.IsNullOrEmpty(term.TranslationsTouch[target]))
+                {
+                    term.TranslationsTouch[target] = touch;
+                }
+                else if (!string.IsNullOrEmpty(touch) &&
+                         !string.Equals(term.TranslationsTouch[target], touch, StringComparison.Ordinal))
+                {
+                    ParseWarnings.Add(
+                        "Term '" + term.Term + "' has conflicting touch translations for language '" +
+                        DescribeLanguage(Languages[target]) + "' between sources; the first value was kept.");
+                }
+
                 if (incoming.Flags != null && i < incoming.Flags.Count)
                 {
-                    term.Flags[target] = incoming.Flags[i];
+                    byte incomingFlag = incoming.Flags[i];
+                    byte currentFlag = term.Flags[target];
+                    if (currentFlag == 0 && incomingFlag != 0)
+                    {
+                        term.Flags[target] = incomingFlag;
+                    }
+                    else if (currentFlag != 0 && incomingFlag != 0 && currentFlag != incomingFlag)
+                    {
+                        ParseWarnings.Add(
+                            "Term '" + term.Term + "' has conflicting flags for language '" +
+                            DescribeLanguage(Languages[target]) + "' between sources; the first value was kept.");
+                    }
                 }
             }
 
@@ -377,18 +584,28 @@ namespace LocSuite.I2Migrator.Editor.Model
                 if (incoming.Flags != null && i < incoming.Flags.Count)
                 {
                     byte incomingFlag = incoming.Flags[i];
-                    if (existing.Flags[target] == 0 && incomingFlag != 0)
+                    byte currentFlag = existing.Flags[target];
+                    if (currentFlag == 0 && incomingFlag != 0)
                     {
                         existing.Flags[target] = incomingFlag;
+                    }
+                    else if (currentFlag != 0 && incomingFlag != 0 && currentFlag != incomingFlag)
+                    {
+                        ParseWarnings.Add(
+                            "Term '" + existing.Term + "' has conflicting flags for language '" +
+                            DescribeLanguage(Languages[target]) + "' between sources; the first value was kept.");
                     }
                 }
             }
 
-            if (existing.TermType == I2TermType.Text && incoming.TermType != I2TermType.Text)
+            if (!existing.HasExplicitTermType && incoming.HasExplicitTermType)
             {
                 existing.TermType = incoming.TermType;
+                existing.HasExplicitTermType = true;
             }
-            else if (existing.TermType != incoming.TermType && incoming.TermType != I2TermType.Text)
+            else if (existing.HasExplicitTermType &&
+                     incoming.HasExplicitTermType &&
+                     existing.TermType != incoming.TermType)
             {
                 ParseWarnings.Add(
                     "Term '" + existing.Term + "' has conflicting term types between sources; the first value was kept.");

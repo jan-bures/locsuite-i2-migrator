@@ -75,6 +75,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(model.Languages.Count, Is.EqualTo(3));
             Assert.That(model.Languages[0].Name, Is.EqualTo("English"));
             Assert.That(model.Languages[0].Code, Is.EqualTo("en"));
+            Assert.That(model.Languages[0].HasExplicitCode, Is.True);
             Assert.That(model.Languages[1].Name, Is.EqualTo("Chinese (Simplified)"));
             Assert.That(model.Languages[1].Code, Is.EqualTo("zh-CN"));
             Assert.That(model.Languages[2].Name, Is.EqualTo("Japanese"));
@@ -136,6 +137,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             model.TryGetTerm("BareLanguage", out I2TermEntry text);
 
             Assert.That(sprite.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(sprite.HasExplicitTermType, Is.True);
             Assert.That(font.TermType, Is.EqualTo(I2TermType.Font));
             Assert.That(text.TermType, Is.EqualTo(I2TermType.Text));
             Assert.That(model.ParseWarnings, Is.Empty);
@@ -268,9 +270,53 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(model.Languages.Count, Is.EqualTo(1));
             Assert.That(model.Languages[0].Name, Is.EqualTo("French"));
-            Assert.That(model.Languages[0].Code, Is.EqualTo("French"));
+            Assert.That(model.Languages[0].Code, Is.EqualTo(string.Empty));
+            Assert.That(model.Languages[0].HasExplicitCode, Is.False);
             Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
             StringAssert.Contains("bracketed", model.ParseWarnings[0]);
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("Salut"));
+        }
+
+        [Test]
+        public void ParseCsv_WarnsOnBlankBracketedCode()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv("Key,English [ ]\nGreeting,Hi\n");
+
+            Assert.That(model.Languages.Count, Is.EqualTo(1));
+            Assert.That(model.Languages[0].Name, Is.EqualTo("English"));
+            Assert.That(model.Languages[0].Code, Is.EqualTo(string.Empty));
+            Assert.That(model.Languages[0].HasExplicitCode, Is.False);
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("empty language code", model.ParseWarnings[0]);
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("Hi"));
+        }
+
+        [Test]
+        public void ParseCsv_TrimsLanguageNamesAndCodes()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv("Key, English [ en ] , Japanese [ ja ]\nGreeting,Hi,こんにちは\n");
+
+            Assert.That(model.Languages.Count, Is.EqualTo(2));
+            Assert.That(model.Languages[0].Name, Is.EqualTo("English"));
+            Assert.That(model.Languages[0].Code, Is.EqualTo("en"));
+            Assert.That(model.Languages[1].Name, Is.EqualTo("Japanese"));
+            Assert.That(model.Languages[1].Code, Is.EqualTo("ja"));
+        }
+
+        [Test]
+        public void ParseCsv_MergesDuplicateLanguageColumns()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv(
+                "Key,English [en],English [EN]\nGreeting,Hi,Hey\nSecond,,Only second\n");
+
+            Assert.That(model.Languages.Count, Is.EqualTo(1));
+            model.TryGetTerm("Greeting", out I2TermEntry greeting);
+            Assert.That(greeting.GetTranslation(0), Is.EqualTo("Hi"));
+            model.TryGetTerm("Second", out I2TermEntry second);
+            Assert.That(second.GetTranslation(0), Is.EqualTo("Only second"));
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(2));
+            StringAssert.Contains("repeats the code", model.ParseWarnings[0]);
+            StringAssert.Contains("conflicting translations", model.ParseWarnings[1]);
         }
 
         [Test]
@@ -281,6 +327,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(model.Languages.Count, Is.EqualTo(1));
             Assert.That(model.Languages[0].Name, Is.EqualTo("ja"));
             Assert.That(model.Languages[0].Code, Is.EqualTo("ja"));
+            Assert.That(model.Languages[0].HasExplicitCode, Is.True);
             Assert.That(model.ParseWarnings, Is.Empty);
         }
 
@@ -290,8 +337,54 @@ namespace LocSuite.I2Migrator.Editor.Tests
             I2SourceModel model = I2CsvParser.ParseCsv("Key,Type,English [en]\nGreeting,Widget,Hi\n");
 
             Assert.That(model.Terms[0].TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(model.Terms[0].HasExplicitTermType, Is.False);
             Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
             StringAssert.Contains("Widget", model.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void ParseCsv_RejectsFlagListTermTypes()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv("Key,Type,English [en]\nGreeting,\"Font,Texture\",Hi\n");
+
+            Assert.That(model.Terms[0].TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(model.Terms[0].HasExplicitTermType, Is.False);
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("Font,Texture", model.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void ParseCsv_TreatsMissingTypeAsImplicitText()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv("Key,English [en]\nGreeting,Hi\n");
+
+            Assert.That(model.Terms[0].TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(model.Terms[0].HasExplicitTermType, Is.False);
+            Assert.That(model.ParseWarnings, Is.Empty);
+        }
+
+        [Test]
+        public void ParseCsv_DuplicateTermTypeConflictKeepsFirstExplicitType()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv(
+                "Key,Type,English [en]\nGreeting,Text,A\nGreeting,Sprite,A\n");
+
+            model.TryGetTerm("Greeting", out I2TermEntry greeting);
+            Assert.That(greeting.TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(
+                model.ParseWarnings.FindAll(w => w.Contains("conflicting term types")).Count,
+                Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ParseCsv_AdoptsExplicitTypeFromLaterDuplicateRow()
+        {
+            I2SourceModel model = I2CsvParser.ParseCsv(
+                "Key,Type,English [en]\nGreeting,,A\nGreeting,Sprite,A\n");
+
+            model.TryGetTerm("Greeting", out I2TermEntry greeting);
+            Assert.That(greeting.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(greeting.HasExplicitTermType, Is.True);
         }
 
         [Test]
@@ -321,6 +414,50 @@ namespace LocSuite.I2Migrator.Editor.Tests
             I2SourceModel model = I2CsvParser.ParseCsv("Key,English [en]\nGreeting,\"Line one\r\nLine two\"\n");
 
             Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("Line one\r\nLine two"));
+        }
+
+        [Test]
+        public void ParseCsv_ThrowsFormatException_WhenQuotedFieldIsUnterminated()
+        {
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2CsvParser.ParseCsv("Key,English [en]\nGreeting,\"still open"); });
+
+            StringAssert.Contains("record 2", error.Message);
+            StringAssert.Contains("field 2", error.Message);
+            StringAssert.Contains("not terminated", error.Message);
+        }
+
+        [Test]
+        public void ParseCsv_ThrowsFormatException_WhenCharactersFollowClosingQuote()
+        {
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2CsvParser.ParseCsv("Key,English [en]\nGreeting,\"one\"two\n"); });
+
+            StringAssert.Contains("record 2", error.Message);
+            StringAssert.Contains("field 2", error.Message);
+            StringAssert.Contains("after the closing quote", error.Message);
+        }
+
+        [Test]
+        public void ParseTsv_ThrowsFormatException_WhenQuotedFieldIsUnterminated()
+        {
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2CsvParser.ParseTsv("Key\tEnglish [en]\nGreeting\t\"still open"); });
+
+            StringAssert.Contains("record 2", error.Message);
+            StringAssert.Contains("field 2", error.Message);
+            StringAssert.Contains("not terminated", error.Message);
+        }
+
+        [Test]
+        public void ParseTsv_ThrowsFormatException_WhenCharactersFollowClosingQuote()
+        {
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2CsvParser.ParseTsv("Key\tEnglish [en]\nGreeting\t\"one\"two\n"); });
+
+            StringAssert.Contains("record 2", error.Message);
+            StringAssert.Contains("field 2", error.Message);
+            StringAssert.Contains("after the closing quote", error.Message);
         }
 
         [Test]
@@ -473,6 +610,259 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(unmapped.GetTranslation(0), Is.EqualTo("Salut"));
             CollectionAssert.AreEqual(new byte[] { 0 }, unmapped.Flags);
         }
+
+        [Test]
+        public void MergeFrom_DropsUnlabeledPositionalValues_WhenOtherDeclaresLanguages()
+        {
+            I2SourceModel unlabeled = NewModel("unlabeled");
+            unlabeled.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hi" },
+                TranslationsTouch = new List<string> { "Tap" },
+                Flags = new List<byte> { 1 }
+            });
+
+            I2SourceModel labeled = NewModel("labeled");
+            labeled.Languages.Add(Language("English", "en"));
+            labeled.Terms.Add(new I2TermEntry
+            {
+                Term = "Other",
+                Translations = new List<string> { "Hey" }
+            });
+
+            unlabeled.MergeFrom(labeled);
+
+            Assert.That(unlabeled.Languages.Count, Is.EqualTo(1));
+
+            unlabeled.TryGetTerm("Hello", out I2TermEntry hello);
+            Assert.That(hello.Translations.Count, Is.EqualTo(1));
+            Assert.That(hello.GetTranslation(0), Is.EqualTo(string.Empty));
+            Assert.That(hello.TranslationsTouch[0], Is.EqualTo(string.Empty));
+            Assert.That(hello.Flags[0], Is.EqualTo(0));
+
+            unlabeled.TryGetTerm("Other", out I2TermEntry other);
+            Assert.That(other.GetTranslation(0), Is.EqualTo("Hey"));
+
+            Assert.That(unlabeled.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("positional", unlabeled.ParseWarnings[0]);
+            StringAssert.Contains("Hello", unlabeled.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void MergeFrom_DropsUnlabeledPositionalValues_WhenThisDeclaresLanguages()
+        {
+            I2SourceModel labeled = NewModel("labeled");
+            labeled.Languages.Add(Language("English", "en"));
+            labeled.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hi" }
+            });
+
+            I2SourceModel unlabeled = NewModel("unlabeled");
+            unlabeled.Terms.Add(new I2TermEntry
+            {
+                Term = "Loose",
+                Translations = new List<string> { "Salut" },
+                TranslationsTouch = new List<string> { "Toucher" },
+                Flags = new List<byte> { 1 }
+            });
+
+            labeled.MergeFrom(unlabeled);
+
+            Assert.That(labeled.Languages.Count, Is.EqualTo(1));
+
+            labeled.TryGetTerm("Loose", out I2TermEntry loose);
+            Assert.That(loose.GetTranslation(0), Is.EqualTo(string.Empty));
+            Assert.That(loose.TranslationsTouch[0], Is.EqualTo(string.Empty));
+            Assert.That(loose.Flags[0], Is.EqualTo(0));
+
+            labeled.TryGetTerm("Hello", out I2TermEntry hello);
+            Assert.That(hello.GetTranslation(0), Is.EqualTo("Hi"));
+
+            Assert.That(labeled.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("positional", labeled.ParseWarnings[0]);
+            StringAssert.Contains("Loose", labeled.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void MergeFrom_MatchesBareAndCodedLanguageNames_InBothOrders()
+        {
+            I2SourceModel bareFirst = NewModel("bare");
+            bareFirst.Languages.Add(new I2LanguageEntry
+            {
+                Name = "English",
+                Code = string.Empty,
+                HasExplicitCode = false
+            });
+            bareFirst.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hi" }
+            });
+
+            I2SourceModel codedSecond = NewModel("coded");
+            codedSecond.Languages.Add(Language("English", "en"));
+            codedSecond.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { string.Empty }
+            });
+
+            bareFirst.MergeFrom(codedSecond);
+
+            Assert.That(bareFirst.Languages.Count, Is.EqualTo(1));
+            Assert.That(bareFirst.Languages[0].Code, Is.EqualTo("en"));
+            Assert.That(bareFirst.Languages[0].HasExplicitCode, Is.True);
+            bareFirst.TryGetTerm("Hello", out I2TermEntry hello);
+            Assert.That(hello.GetTranslation(0), Is.EqualTo("Hi"));
+            Assert.That(bareFirst.ParseWarnings, Is.Empty);
+
+            I2SourceModel codedFirst = NewModel("coded");
+            codedFirst.Languages.Add(Language("English", "en"));
+            codedFirst.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hi" }
+            });
+
+            I2SourceModel bareSecond = NewModel("bare");
+            bareSecond.Languages.Add(new I2LanguageEntry
+            {
+                Name = "English",
+                Code = string.Empty,
+                HasExplicitCode = false
+            });
+            bareSecond.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hey" }
+            });
+
+            codedFirst.MergeFrom(bareSecond);
+
+            Assert.That(codedFirst.Languages.Count, Is.EqualTo(1));
+            Assert.That(codedFirst.Languages[0].Code, Is.EqualTo("en"));
+            codedFirst.TryGetTerm("Hello", out I2TermEntry helloAgain);
+            Assert.That(helloAgain.GetTranslation(0), Is.EqualTo("Hi"));
+            Assert.That(codedFirst.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("conflict", codedFirst.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void MergeFrom_AdoptsExplicitTermTypeOnlyForImplicitTerms()
+        {
+            I2SourceModel implicitFirst = NewModel("implicit");
+            implicitFirst.Languages.Add(Language("English", "en"));
+            implicitFirst.Terms.Add(new I2TermEntry
+            {
+                Term = "Adopted",
+                TermType = I2TermType.Text,
+                HasExplicitTermType = false,
+                Translations = new List<string> { "A" }
+            });
+
+            I2SourceModel explicitSprite = NewModel("explicit");
+            explicitSprite.Languages.Add(Language("English", "en"));
+            explicitSprite.Terms.Add(new I2TermEntry
+            {
+                Term = "Adopted",
+                TermType = I2TermType.Sprite,
+                HasExplicitTermType = true,
+                Translations = new List<string> { "A" }
+            });
+
+            implicitFirst.MergeFrom(explicitSprite);
+
+            implicitFirst.TryGetTerm("Adopted", out I2TermEntry adopted);
+            Assert.That(adopted.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(adopted.HasExplicitTermType, Is.True);
+            Assert.That(implicitFirst.ParseWarnings, Is.Empty);
+
+            I2SourceModel explicitTextFirst = NewModel("explicit-text");
+            explicitTextFirst.Languages.Add(Language("English", "en"));
+            explicitTextFirst.Terms.Add(new I2TermEntry
+            {
+                Term = "Conflicting",
+                TermType = I2TermType.Text,
+                HasExplicitTermType = true,
+                Translations = new List<string> { "A" }
+            });
+
+            I2SourceModel explicitSpriteSecond = NewModel("explicit-sprite");
+            explicitSpriteSecond.Languages.Add(Language("English", "en"));
+            explicitSpriteSecond.Terms.Add(new I2TermEntry
+            {
+                Term = "Conflicting",
+                TermType = I2TermType.Sprite,
+                HasExplicitTermType = true,
+                Translations = new List<string> { "A" }
+            });
+
+            explicitTextFirst.MergeFrom(explicitSpriteSecond);
+
+            explicitTextFirst.TryGetTerm("Conflicting", out I2TermEntry conflicting);
+            Assert.That(conflicting.TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(explicitTextFirst.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("conflicting term types", explicitTextFirst.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void MergeFrom_WarnsOnConflictingNonzeroFlags()
+        {
+            I2SourceModel first = NewModel("first");
+            first.Languages.Add(Language("English", "en"));
+            first.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "A" },
+                Flags = new List<byte> { 1 }
+            });
+
+            I2SourceModel second = NewModel("second");
+            second.Languages.Add(Language("English", "en"));
+            second.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "A" },
+                Flags = new List<byte> { 2 }
+            });
+
+            first.MergeFrom(second);
+
+            first.TryGetTerm("Hello", out I2TermEntry hello);
+            CollectionAssert.AreEqual(new byte[] { 1 }, hello.Flags);
+            Assert.That(first.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("conflicting flags", first.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void MergeFrom_KeepsFirstNonEmptyValue_ForDuplicateLanguageColumns()
+        {
+            I2SourceModel first = NewModel("first");
+            first.Languages.Add(Language("English", "en"));
+            first.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { "Hi" }
+            });
+
+            I2SourceModel second = NewModel("second");
+            second.Languages.Add(Language("English", "en"));
+            second.Languages.Add(Language("English", "EN"));
+            second.Terms.Add(new I2TermEntry
+            {
+                Term = "Hello",
+                Translations = new List<string> { string.Empty, "Hey" }
+            });
+
+            first.MergeFrom(second);
+
+            Assert.That(first.Languages.Count, Is.EqualTo(1));
+            first.TryGetTerm("Hello", out I2TermEntry hello);
+            Assert.That(hello.GetTranslation(0), Is.EqualTo("Hi"));
+        }
     }
 
     [TestFixture]
@@ -501,6 +891,27 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(options.LocaleCodeOverrides["zh-cn"], Is.EqualTo("zh-Hans"));
             Assert.That(options.LocaleCodeOverrides["ZH-tw"], Is.EqualTo("zh-Hant"));
             Assert.That(options.LocaleCodeOverrides["zh-HK"], Is.EqualTo("zh-Hant-HK"));
+        }
+
+        [Test]
+        public void LocaleCodeOverrides_SetterRebuildsCaseInsensitiveDictionary()
+        {
+            MigrationOptions options = new MigrationOptions();
+
+            options.LocaleCodeOverrides = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "pt-BR", "pt-BR" }
+            };
+
+            Assert.That(options.LocaleCodeOverrides.Count, Is.EqualTo(1));
+            Assert.That(options.LocaleCodeOverrides["PT-br"], Is.EqualTo("pt-BR"));
+
+            options.LocaleCodeOverrides = null;
+
+            Assert.That(options.LocaleCodeOverrides, Is.Not.Null);
+            Assert.That(options.LocaleCodeOverrides.Count, Is.EqualTo(0));
+            options.LocaleCodeOverrides["fr-FR"] = "fr";
+            Assert.That(options.LocaleCodeOverrides["FR-fr"], Is.EqualTo("fr"));
         }
     }
 }

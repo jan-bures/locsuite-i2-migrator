@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using LocSuite.I2Migrator.Editor.Model;
 using LocSuite.I2Migrator.Editor.Parsing;
@@ -109,6 +110,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(model.Languages[0].Code, Is.EqualTo("en"));
             Assert.That(model.Languages[0].Flags, Is.EqualTo(0));
             Assert.That(model.Languages[0].IsDisabled, Is.False);
+            Assert.That(model.Languages[0].HasExplicitCode, Is.True);
 
             Assert.That(model.Languages[1].Name, Is.EqualTo("Japanese"));
             Assert.That(model.Languages[1].Code, Is.EqualTo("ja"));
@@ -120,6 +122,14 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(model.Languages[3].Name, Is.EqualTo("French"));
             Assert.That(model.Languages[3].Code, Is.EqualTo("fr"));
+        }
+
+        [Test]
+        public void ParseFile_Asset_SetsComponentFileId()
+        {
+            I2SourceModel model = I2YamlSourceParser.ParseFile(FixturePath("synthetic_i2_languages.asset"));
+
+            Assert.That(model.ComponentFileId, Is.EqualTo(11400000));
         }
 
         [Test]
@@ -189,6 +199,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             model.TryGetTerm("Dialogue/AppleCount", out I2TermEntry apple);
 
             Assert.That(sprite.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(sprite.HasExplicitTermType, Is.True);
             Assert.That(heading.TermType, Is.EqualTo(I2TermType.Font));
             Assert.That(apple.TermType, Is.EqualTo(I2TermType.Text));
         }
@@ -249,6 +260,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             Assert.That(model.SourceKind, Is.EqualTo(I2SourceKind.YamlPrefab));
             Assert.That(model.SourceName, Is.EqualTo("synthetic_i2_source"));
+            Assert.That(model.ComponentFileId, Is.EqualTo(11400002));
             Assert.That(model.Languages.Count, Is.EqualTo(2));
             Assert.That(model.Languages[1].Name, Is.EqualTo("German"));
             Assert.That(model.Languages[1].Code, Is.EqualTo("de"));
@@ -352,10 +364,77 @@ namespace LocSuite.I2Migrator.Editor.Tests
             model.TryGetTerm("UnknownType", out I2TermEntry unknown);
 
             Assert.That(sprite.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(sprite.HasExplicitTermType, Is.True);
             Assert.That(audio.TermType, Is.EqualTo(I2TermType.AudioClip));
             Assert.That(unknown.TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(unknown.HasExplicitTermType, Is.False);
             Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
             StringAssert.Contains("TermType", model.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void Parse_RejectsCommaSeparatedTermTypeFlags()
+        {
+            string terms =
+                "    - Term: Flagged\n" +
+                "      TermType: Font,Texture\n" +
+                "      Languages:\n" +
+                "      - A\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(model.Terms[0].HasExplicitTermType, Is.False);
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("Font,Texture", model.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void Parse_TreatsMissingTermTypeAsImplicitText()
+        {
+            string terms =
+                "    - Term: Implicit\n" +
+                "      Languages:\n" +
+                "      - A\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(model.Terms[0].HasExplicitTermType, Is.False);
+            Assert.That(model.ParseWarnings, Is.Empty);
+        }
+
+        [Test]
+        public void Parse_PrefersFirstExplicitTermType_WhenDuplicatesConflict()
+        {
+            string terms =
+                "    - Term: Conflicting\n" +
+                "      TermType: Text\n" +
+                "      Languages:\n" +
+                "      - A\n" +
+                "    - Term: Conflicting\n" +
+                "      TermType: Sprite\n" +
+                "      Languages:\n" +
+                "      - B\n" +
+                "    - Term: ImplicitThenExplicit\n" +
+                "      Languages:\n" +
+                "      - A\n" +
+                "    - Term: ImplicitThenExplicit\n" +
+                "      TermType: Sprite\n" +
+                "      Languages:\n" +
+                "      - B\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("Conflicting", out I2TermEntry conflicting);
+            model.TryGetTerm("ImplicitThenExplicit", out I2TermEntry adopted);
+
+            Assert.That(conflicting.TermType, Is.EqualTo(I2TermType.Text));
+            Assert.That(adopted.TermType, Is.EqualTo(I2TermType.Sprite));
+            Assert.That(adopted.HasExplicitTermType, Is.True);
+            Assert.That(
+                model.ParseWarnings.FindAll(w => w.Contains("conflicting term types")).Count,
+                Is.EqualTo(1));
         }
 
         [Test]
@@ -393,6 +472,41 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Parse_PadsFlagsForTermsWithoutFlagsKey()
+        {
+            string terms = SimpleTerm("NoFlags", "0", "A", "B");
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishAndJapaneseLanguages(), terms));
+
+            CollectionAssert.AreEqual(new byte[] { 0, 0 }, model.Terms[0].Flags);
+        }
+
+        [Test]
+        public void Parse_WarnsOnConflictingDuplicateTermFlags()
+        {
+            string terms =
+                "    - Term: FlagConflict\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - A\n" +
+                "      Flags:\n" +
+                "      - 1\n" +
+                "    - Term: FlagConflict\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - A\n" +
+                "      Flags:\n" +
+                "      - 2\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            CollectionAssert.AreEqual(new byte[] { 1 }, model.Terms[0].Flags);
+            Assert.That(
+                model.ParseWarnings.FindAll(w => w.Contains("conflicting flags")).Count,
+                Is.EqualTo(1));
+        }
+
+        [Test]
         public void Parse_DecodesSingleQuotedScalars()
         {
             string terms =
@@ -423,6 +537,46 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Parse_JoinsEscapedDoubleQuotedLineBreakWithoutSpace()
+        {
+            string terms =
+                "    - Term: EscapedBreak\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"First\\\n" +
+                "        second\"\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("Firstsecond"));
+        }
+
+        [Test]
+        public void Parse_EmitsNewlineForBlankLinesInSingleQuotedScalar()
+        {
+            string terms =
+                "    - Term: QuotedBlank\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - 'one\n" +
+                "\n" +
+                "        two'\n" +
+                "    - Term: QuotedFold\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - 'three\n" +
+                "        four'\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("QuotedBlank", out I2TermEntry blank);
+            model.TryGetTerm("QuotedFold", out I2TermEntry fold);
+
+            Assert.That(blank.GetTranslation(0), Is.EqualTo("one\ntwo"));
+            Assert.That(fold.GetTranslation(0), Is.EqualTo("three four"));
+        }
+
+        [Test]
         public void Parse_DecodesUnicodeEscapes()
         {
             string terms =
@@ -437,6 +591,34 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Parse_DecodesSupplementaryCodePointAndFallsBackForInvalidOnes()
+        {
+            string terms =
+                "    - Term: ValidSupplementary\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"Smile \\U0001F600 ok\"\n" +
+                "    - Term: InvalidSupplementary\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"Bad \\U99999999 end\"\n" +
+                "    - Term: SurrogateCodePoint\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"Bad \\U0000D800 end\"\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("ValidSupplementary", out I2TermEntry valid);
+            model.TryGetTerm("InvalidSupplementary", out I2TermEntry invalid);
+            model.TryGetTerm("SurrogateCodePoint", out I2TermEntry surrogate);
+
+            Assert.That(valid.GetTranslation(0), Is.EqualTo("Smile \U0001F600 ok"));
+            Assert.That(invalid.GetTranslation(0), Is.EqualTo("Bad \\U99999999 end"));
+            Assert.That(surrogate.GetTranslation(0), Is.EqualTo("Bad \\U0000D800 end"));
+        }
+
+        [Test]
         public void Parse_DecodesMixedUtf8ByteRuns()
         {
             string terms =
@@ -448,6 +630,20 @@ namespace LocSuite.I2Migrator.Editor.Tests
             I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
 
             Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("été あ"));
+        }
+
+        [Test]
+        public void Parse_ReplacesInvalidUtf8BytesWithoutCorruptingNeighbours()
+        {
+            string terms =
+                "    - Term: BadBytes\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"\\xC3\\xA9t\\xC3\\xA9 \\xFF\\xC3\\xA9\"\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("été \uFFFDé"));
         }
 
         [Test]
@@ -467,6 +663,127 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(
                 model.Terms[0].GetTranslation(0),
                 Is.EqualTo("First line second line\nthird paragraph"));
+        }
+
+        [Test]
+        public void Parse_DecodesBlockScalarsInSequenceItems()
+        {
+            string terms =
+                "    - Term: FoldedStrip\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - >-\n" +
+                "        First line\n" +
+                "        second line\n" +
+                "    - Term: FoldedClip\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - >\n" +
+                "        Third line\n" +
+                "        fourth line\n" +
+                "    - Term: LiteralKeep\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - |+\n" +
+                "        first\n" +
+                "\n" +
+                "        second\n" +
+                "    - Term: LiteralStrip\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - |-\n" +
+                "        first\n" +
+                "\n" +
+                "        second\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            model.TryGetTerm("FoldedStrip", out I2TermEntry foldedStrip);
+            model.TryGetTerm("FoldedClip", out I2TermEntry foldedClip);
+            model.TryGetTerm("LiteralKeep", out I2TermEntry literalKeep);
+            model.TryGetTerm("LiteralStrip", out I2TermEntry literalStrip);
+
+            Assert.That(foldedStrip.GetTranslation(0), Is.EqualTo("First line second line"));
+            Assert.That(foldedClip.GetTranslation(0), Is.EqualTo("Third line fourth line\n"));
+            Assert.That(literalKeep.GetTranslation(0), Is.EqualTo("first\n\nsecond\n"));
+            Assert.That(literalStrip.GetTranslation(0), Is.EqualTo("first\n\nsecond"));
+        }
+
+        [Test]
+        public void Parse_KeepsTrailingNewlineForKeepChompingAtEndOfDocument()
+        {
+            string terms =
+                "    - Term: KeepAtEnd\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - |+\n" +
+                "        first\n" +
+                "        second\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("first\nsecond\n"));
+        }
+
+        [Test]
+        public void Parse_DecodesBlockScalarAsMappingValue()
+        {            string terms =
+                "    - Term: Described\n" +
+                "      TermType: 0\n" +
+                "      Description: >-\n" +
+                "        Title for\n" +
+                "        the game\n" +
+                "      Languages:\n" +
+                "      - Value\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(EnglishOnlyLanguages(), terms));
+
+            Assert.That(model.Terms[0].Description, Is.EqualTo("Title for the game"));
+            Assert.That(model.Terms[0].GetTranslation(0), Is.EqualTo("Value"));
+        }
+
+        [Test]
+        public void Parse_ThrowsFormatException_ForUnterminatedDoubleQuote()
+        {
+            string terms =
+                "    - Term: Broken\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - \"never closed\n" +
+                "    - Term: Next\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Value\n";
+
+            string yaml = BuildYaml(EnglishOnlyLanguages(), terms);
+
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2YamlSourceParser.Parse(yaml); });
+
+            StringAssert.Contains("line 14", error.Message);
+            StringAssert.Contains("double-quoted", error.Message);
+        }
+
+        [Test]
+        public void Parse_ThrowsFormatException_ForUnterminatedSingleQuote()
+        {
+            string terms =
+                "    - Term: Broken\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - 'never closed\n" +
+                "    - Term: Next\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Value\n";
+
+            string yaml = BuildYaml(EnglishOnlyLanguages(), terms);
+
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2YamlSourceParser.Parse(yaml); });
+
+            StringAssert.Contains("line 14", error.Message);
+            StringAssert.Contains("single-quoted", error.Message);
         }
 
         [Test]
@@ -507,12 +824,285 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
 
         [Test]
+        public void Parse_DetectsSceneKindFromUnityExtension()
+        {
+            string yaml = BuildYaml(EnglishOnlyLanguages(), SimpleTerm("Scene/Term", "0", "Value"));
+
+            I2SourceModel model = I2YamlSourceParser.Parse(yaml, "Assets/Scenes/Main.unity");
+
+            Assert.That(model.SourceKind, Is.EqualTo(I2SourceKind.YamlScene));
+            Assert.That(model.SourceName, Is.EqualTo("Main"));
+        }
+
+        [Test]
         public void Parse_HandlesEmptyFlowLanguageAndTermLists()
         {
             I2SourceModel model = I2YamlSourceParser.Parse(BuildYamlRaw("    mLanguages: []\n    mTerms: []\n"));
 
             Assert.That(model.Languages, Is.Empty);
             Assert.That(model.Terms, Is.Empty);
+        }
+
+        [Test]
+        public void Parse_PreservesLocaleColumns_WhenMiddleLanguageRowIsBlank()
+        {
+            string languages =
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "      Flags: 0\n" +
+                "    - Name:\n" +
+                "      Code:\n" +
+                "      Flags: 0\n" +
+                "    - Name: German\n" +
+                "      Code: de\n" +
+                "      Flags: 0\n";
+
+            string terms =
+                "    - Term: Aligned\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - English value\n" +
+                "      - Dropped value\n" +
+                "      - German value\n" +
+                "      Languages_Touch:\n" +
+                "      - Touch en\n" +
+                "      - Touch dropped\n" +
+                "      - Touch de\n" +
+                "      Flags:\n" +
+                "      - 0\n" +
+                "      - 1\n" +
+                "      - 2\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(languages, terms));
+
+            Assert.That(model.Languages.Count, Is.EqualTo(2));
+            Assert.That(model.Languages[0].Code, Is.EqualTo("en"));
+            Assert.That(model.Languages[1].Code, Is.EqualTo("de"));
+
+            CollectionAssert.AreEqual(new[] { "English value", "German value" }, model.Terms[0].Translations);
+            CollectionAssert.AreEqual(new[] { "Touch en", "Touch de" }, model.Terms[0].TranslationsTouch);
+            CollectionAssert.AreEqual(new byte[] { 0, 2 }, model.Terms[0].Flags);
+
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(1));
+            StringAssert.Contains("Language entry 1", model.ParseWarnings[0]);
+        }
+
+        [Test]
+        public void Parse_MapsDuplicateLanguageCodesToTheSameColumn()
+        {
+            string languages =
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "      Flags: 0\n" +
+                "    - Name: English (US)\n" +
+                "      Code: EN\n" +
+                "      Flags: 0\n";
+
+            string terms =
+                "    - Term: Greeting\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - First\n" +
+                "      - Second\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(BuildYaml(languages, terms));
+
+            Assert.That(model.Languages.Count, Is.EqualTo(1));
+            Assert.That(model.Languages[0].Name, Is.EqualTo("English"));
+            CollectionAssert.AreEqual(new[] { "First" }, model.Terms[0].Translations);
+            Assert.That(model.ParseWarnings.Count, Is.EqualTo(2));
+            StringAssert.Contains("repeats the code 'EN'", model.ParseWarnings[0]);
+            StringAssert.Contains("conflicting translations", model.ParseWarnings[1]);
+        }
+
+        [Test]
+        public void Parse_SetsHasExplicitCodeFromYamlCodeField()
+        {
+            string languages =
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    - Name: Japanese\n";
+
+            I2SourceModel model = I2YamlSourceParser.Parse(
+                BuildYaml(languages, SimpleTerm("Term/One", "0", "A", "B")));
+
+            Assert.That(model.Languages[0].HasExplicitCode, Is.True);
+            Assert.That(model.Languages[1].HasExplicitCode, Is.False);
+            Assert.That(model.Languages[1].Code, Is.EqualTo("Japanese"));
+        }
+
+        [Test]
+        public void ParseAll_ReturnsEverySourceInDocumentOrder()
+        {
+            const string prefab =
+                "--- !u!1 &100000\n" +
+                "GameObject:\n" +
+                "  m_Name: Root\n" +
+                "--- !u!114 &11400002\n" +
+                "MonoBehaviour:\n" +
+                "  m_Name: A\n" +
+                "  mSource:\n" +
+                "    mVersion: 0\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: First/Source\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - One\n" +
+                "--- !u!114 &11400003\n" +
+                "MonoBehaviour:\n" +
+                "  m_Name: B\n" +
+                "  mSource:\n" +
+                "    mVersion: 0\n" +
+                "    mLanguages:\n" +
+                "    - Name: German\n" +
+                "      Code: de\n" +
+                "    mTerms:\n" +
+                "    - Term: Second/Source\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Zwei\n";
+
+            List<I2SourceModel> models = I2YamlSourceParser.ParseAll(prefab, "Assets/Prefabs/two_sources.prefab");
+
+            Assert.That(models.Count, Is.EqualTo(2));
+            Assert.That(models[0].ComponentFileId, Is.EqualTo(11400002));
+            Assert.That(models[0].SourceKind, Is.EqualTo(I2SourceKind.YamlPrefab));
+            Assert.That(models[0].SourceName, Is.EqualTo("two_sources#11400002"));
+            Assert.That(models[0].Terms[0].Term, Is.EqualTo("First/Source"));
+            Assert.That(models[1].ComponentFileId, Is.EqualTo(11400003));
+            Assert.That(models[1].SourceName, Is.EqualTo("two_sources#11400003"));
+            Assert.That(models[1].Terms[0].Term, Is.EqualTo("Second/Source"));
+        }
+
+        [Test]
+        public void ParseAllFromFile_ReturnsEverySourceInPrefab()
+        {
+            string path = FixturePath("synthetic_i2_source.prefab");
+
+            List<I2SourceModel> models = I2YamlSourceParser.ParseAllFromFile(path);
+
+            Assert.That(models.Count, Is.EqualTo(1));
+            Assert.That(models[0].SourceName, Is.EqualTo("synthetic_i2_source"));
+            Assert.That(models[0].SourcePath, Is.EqualTo(path));
+        }
+
+        [Test]
+        public void Parse_ThrowsFormatException_WhenMultipleSourcesExist()
+        {
+            const string prefab =
+                "--- !u!114 &11400002\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: First/Source\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - One\n" +
+                "--- !u!114 &11400003\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: German\n" +
+                "      Code: de\n" +
+                "    mTerms:\n" +
+                "    - Term: Second/Source\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Zwei\n";
+
+            FormatException error = Assert.Throws<FormatException>(
+                () => { I2YamlSourceParser.Parse(prefab, "Assets/Prefabs/many.prefab"); });
+
+            StringAssert.Contains("Multiple", error.Message);
+            StringAssert.Contains("ParseAll", error.Message);
+        }
+
+        [Test]
+        public void ParseAll_IgnoresNestedSourceMappings()
+        {
+            const string content =
+                "--- !u!114 &11400002\n" +
+                "MonoBehaviour:\n" +
+                "  m_Name: Host\n" +
+                "  mSource:\n" +
+                "    mVersion: 0\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: Real/Term\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Real\n" +
+                "  mSomeNestedField:\n" +
+                "    mSource:\n" +
+                "      mLanguages:\n" +
+                "      - Name: Fake\n" +
+                "        Code: xx\n" +
+                "      mTerms:\n" +
+                "      - Term: Fake/Term\n" +
+                "        TermType: 0\n" +
+                "        Languages:\n" +
+                "        - Fake\n";
+
+            List<I2SourceModel> models = I2YamlSourceParser.ParseAll(content);
+
+            Assert.That(models.Count, Is.EqualTo(1));
+            Assert.That(models[0].Terms.Count, Is.EqualTo(1));
+            Assert.That(models[0].Terms[0].Term, Is.EqualTo("Real/Term"));
+            Assert.That(models[0].ComponentFileId, Is.EqualTo(11400002));
+        }
+
+        [Test]
+        public void ParseAll_SkipsMalformedSourceCandidates()
+        {
+            const string content =
+                "--- !u!114 &1\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "--- !u!114 &2\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms: not-a-sequence\n" +
+                "--- !u!114 &3\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages: not-a-sequence\n" +
+                "    mTerms:\n" +
+                "    - Term: Ignored\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - Ignored\n" +
+                "--- !u!114 &4\n" +
+                "MonoBehaviour:\n" +
+                "  mSource:\n" +
+                "    mLanguages:\n" +
+                "    - Name: English\n" +
+                "      Code: en\n" +
+                "    mTerms:\n" +
+                "    - Term: Valid/Term\n" +
+                "      TermType: 0\n" +
+                "      Languages:\n" +
+                "      - OK\n";
+
+            List<I2SourceModel> models = I2YamlSourceParser.ParseAll(content);
+
+            Assert.That(models.Count, Is.EqualTo(1));
+            Assert.That(models[0].ComponentFileId, Is.EqualTo(4));
+            Assert.That(models[0].SourceName, Is.EqualTo("I2Source"));
+            Assert.That(models[0].Terms[0].Term, Is.EqualTo("Valid/Term"));
         }
 
         [Test]

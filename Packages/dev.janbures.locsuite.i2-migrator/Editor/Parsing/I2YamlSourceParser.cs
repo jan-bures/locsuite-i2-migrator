@@ -9,21 +9,50 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 {
     /// <summary>
     /// Clean-room parser for the subset of Unity YAML that I2 Localization writes for
-    /// <c>LanguageSourceAsset</c> (.asset) and <c>LanguageSource</c> prefab (.prefab) files.
-    /// The parser never references I2 assemblies; it only reads serialized text.
+    /// <c>LanguageSourceAsset</c> (.asset), <c>LanguageSource</c> prefab (.prefab) and scene
+    /// (.unity) files. The parser never references I2 assemblies; it only reads serialized text.
     /// </summary>
     public static class I2YamlSourceParser
     {
         private const string SourceOriginValue = "yaml";
 
-        private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
-
         /// <summary>
-        /// Parses Unity YAML content that contains an <c>mSource</c> block with
-        /// <c>mLanguages</c> and <c>mTerms</c>. Throws <see cref="FormatException"/>
-        /// when no such block exists.
+        /// Parses Unity YAML content that contains exactly one <c>mSource</c> block with
+        /// <c>mLanguages</c> and <c>mTerms</c>. Throws <see cref="FormatException"/> when no such
+        /// block exists or when the file contains more than one source component.
         /// </summary>
         public static I2SourceModel Parse(
+            string yamlContent,
+            string sourcePath = null,
+            I2SourceKind kindHint = I2SourceKind.Unknown)
+        {
+            List<I2SourceModel> models = ParseAll(yamlContent, sourcePath, kindHint);
+            if (models.Count == 0)
+            {
+                throw new FormatException(
+                    "No I2 Localization source block was found. Expected a MonoBehaviour document with an " +
+                    "'mSource' mapping that contains 'mLanguages' and 'mTerms' sequences.");
+            }
+
+            if (models.Count > 1)
+            {
+                throw new FormatException(
+                    "Multiple I2 Localization 'mSource' components (" + models.Count +
+                    ") were found in '" + (sourcePath ?? "the provided YAML") +
+                    "'. Callers should use ParseAll to process every source component separately.");
+            }
+
+            return models[0];
+        }
+
+        /// <summary>
+        /// Parses every valid <c>mSource</c> component in <paramref name="yamlContent"/> in
+        /// document order. Only a top-level <c>MonoBehaviour</c> document's direct <c>mSource</c>
+        /// mapping is considered, and only when both <c>mLanguages</c> and <c>mTerms</c> are YAML
+        /// sequences. When more than one source is present, <see cref="I2SourceModel.SourceName"/>
+        /// is disambiguated as <c>&lt;name&gt;#&lt;fileId&gt;</c>.
+        /// </summary>
+        public static List<I2SourceModel> ParseAll(
             string yamlContent,
             string sourcePath = null,
             I2SourceKind kindHint = I2SourceKind.Unknown)
@@ -33,36 +62,54 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 throw new ArgumentNullException(nameof(yamlContent));
             }
 
-            List<YamlNode> documents = YamlDocumentReader.ReadDocuments(yamlContent);
-            YamlNode sourceNode = FindSourceNode(documents);
-            if (sourceNode == null)
-            {
-                throw new FormatException(
-                    "No I2 Localization source block was found. Expected a MonoBehaviour document with an " +
-                    "'mSource' mapping that contains 'mLanguages' and 'mTerms'.");
-            }
-
             I2SourceKind kind = kindHint;
             if (kind == I2SourceKind.Unknown)
             {
                 kind = DetectKind(sourcePath);
             }
 
-            I2SourceModel model = new I2SourceModel
-            {
-                SourceName = DeriveSourceName(sourcePath),
-                SourcePath = sourcePath ?? string.Empty,
-                SourceKind = kind
-            };
+            string baseName = DeriveSourceName(sourcePath);
+            List<YamlDocument> documents = YamlDocumentReader.ReadDocuments(yamlContent);
 
-            ParseLanguages(sourceNode, model);
-            ParseTerms(sourceNode, model);
-            return model;
+            List<YamlDocument> sources = new List<YamlDocument>();
+            List<YamlNode> sourceNodes = new List<YamlNode>();
+            for (int i = 0; i < documents.Count; i++)
+            {
+                YamlNode sourceNode = FindDirectSourceNode(documents[i].Root);
+                if (sourceNode == null || !IsValidSourceMapping(sourceNode))
+                {
+                    continue;
+                }
+
+                sources.Add(documents[i]);
+                sourceNodes.Add(sourceNode);
+            }
+
+            List<I2SourceModel> models = new List<I2SourceModel>();
+            for (int i = 0; i < sourceNodes.Count; i++)
+            {
+                I2SourceModel model = new I2SourceModel
+                {
+                    SourceName = sourceNodes.Count > 1
+                        ? baseName + "#" + sources[i].FileId.ToString(CultureInfo.InvariantCulture)
+                        : baseName,
+                    SourcePath = sourcePath ?? string.Empty,
+                    SourceKind = kind,
+                    ComponentFileId = sources[i].FileId
+                };
+
+                int[] sourceToTargetIndex = ParseLanguages(sourceNodes[i], model);
+                ParseTerms(sourceNodes[i], model, sourceToTargetIndex);
+                models.Add(model);
+            }
+
+            return models;
         }
 
         /// <summary>
         /// Reads and parses a Unity YAML source file. The source kind is derived from the
-        /// file extension (.prefab maps to <see cref="I2SourceKind.YamlPrefab"/>).
+        /// file extension (.prefab maps to <see cref="I2SourceKind.YamlPrefab"/>, .unity maps to
+        /// <see cref="I2SourceKind.YamlScene"/>).
         /// </summary>
         public static I2SourceModel ParseFile(string filePath)
         {
@@ -75,12 +122,30 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return Parse(content, filePath, DetectKind(filePath));
         }
 
+        /// <summary>Reads and parses every valid <c>mSource</c> in a Unity YAML file.</summary>
+        public static List<I2SourceModel> ParseAllFromFile(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath))
+            {
+                throw new ArgumentException("A source file path is required.", nameof(filePath));
+            }
+
+            string content = File.ReadAllText(filePath);
+            return ParseAll(content, filePath, DetectKind(filePath));
+        }
+
         private static I2SourceKind DetectKind(string sourcePath)
         {
             if (!string.IsNullOrEmpty(sourcePath) &&
                 sourcePath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
             {
                 return I2SourceKind.YamlPrefab;
+            }
+
+            if (!string.IsNullOrEmpty(sourcePath) &&
+                sourcePath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+            {
+                return I2SourceKind.YamlScene;
             }
 
             return I2SourceKind.YamlAsset;
@@ -97,97 +162,75 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return string.IsNullOrEmpty(name) ? "I2Source" : name;
         }
 
-        private static YamlNode FindSourceNode(List<YamlNode> documents)
+        private static YamlNode FindDirectSourceNode(YamlNode documentRoot)
         {
-            List<YamlNode> candidates = new List<YamlNode>();
-            for (int i = 0; i < documents.Count; i++)
+            if (documentRoot == null || !documentRoot.IsMapping)
             {
-                CollectSourceNodes(documents[i], candidates);
+                return null;
             }
 
-            YamlNode best = null;
-            int bestTermCount = -1;
-            for (int i = 0; i < candidates.Count; i++)
+            YamlNode behaviour = documentRoot.Get("MonoBehaviour");
+            if (behaviour == null || !behaviour.IsMapping)
             {
-                YamlNode terms = candidates[i].Get("mTerms");
-                int termCount = terms != null && terms.IsSequence ? terms.Sequence.Count : 0;
-                if (termCount > bestTermCount)
-                {
-                    bestTermCount = termCount;
-                    best = candidates[i];
-                }
+                return null;
             }
 
-            return best;
+            YamlNode source = behaviour.Get("mSource");
+            return source != null && source.IsMapping ? source : null;
         }
 
-        private static void CollectSourceNodes(YamlNode node, List<YamlNode> found)
+        private static bool IsValidSourceMapping(YamlNode source)
         {
-            if (node == null)
-            {
-                return;
-            }
-
-            if (node.IsMapping)
-            {
-                for (int i = 0; i < node.Map.Count; i++)
-                {
-                    KeyValuePair<string, YamlNode> pair = node.Map[i];
-                    if (string.Equals(pair.Key, "mSource", StringComparison.Ordinal))
-                    {
-                        YamlNode value = pair.Value;
-                        if (value != null &&
-                            value.IsMapping &&
-                            (value.HasKey("mLanguages") || value.HasKey("mTerms")) &&
-                            !found.Contains(value))
-                        {
-                            found.Add(value);
-                        }
-                    }
-
-                    CollectSourceNodes(pair.Value, found);
-                }
-            }
-            else if (node.IsSequence)
-            {
-                for (int i = 0; i < node.Sequence.Count; i++)
-                {
-                    CollectSourceNodes(node.Sequence[i], found);
-                }
-            }
+            YamlNode languages = source.Get("mLanguages");
+            YamlNode terms = source.Get("mTerms");
+            return languages != null && languages.IsSequence &&
+                   terms != null && terms.IsSequence;
         }
 
-        private static void ParseLanguages(YamlNode source, I2SourceModel model)
+        /// <summary>
+        /// Reads the language columns and returns one slot per raw <c>mLanguages</c> entry that
+        /// maps it to the parsed column index, or -1 when the row was dropped.
+        /// </summary>
+        private static int[] ParseLanguages(YamlNode source, I2SourceModel model)
         {
             YamlNode languagesNode = source.Get("mLanguages");
             if (languagesNode == null)
             {
-                return;
+                return new int[0];
             }
 
             if (!languagesNode.IsSequence)
             {
                 model.ParseWarnings.Add("'mLanguages' is not a sequence; no languages were parsed.");
-                return;
+                return new int[0];
             }
 
+            List<int> sourceToTargetIndex = new List<int>(languagesNode.Sequence.Count);
+            Dictionary<string, int> indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < languagesNode.Sequence.Count; i++)
             {
                 YamlNode item = languagesNode.Sequence[i];
                 if (item == null || !item.IsMapping)
                 {
-                    model.ParseWarnings.Add("Language entry " + i + " is not a mapping and was skipped.");
+                    model.ParseWarnings.Add(
+                        "Language entry " + i + " is not a mapping and was skipped; " +
+                        "its term values were dropped.");
+                    sourceToTargetIndex.Add(-1);
                     continue;
                 }
 
-                string name = item.GetScalar("Name") ?? string.Empty;
-                string code = item.GetScalar("Code") ?? string.Empty;
+                string name = (item.GetScalar("Name") ?? string.Empty).Trim();
+                string code = (item.GetScalar("Code") ?? string.Empty).Trim();
                 if (name.Length == 0 && code.Length == 0)
                 {
-                    model.ParseWarnings.Add("Language entry " + i + " has neither a name nor a code and was skipped.");
+                    model.ParseWarnings.Add(
+                        "Language entry " + i + " has neither a name nor a code and was skipped; " +
+                        "its term values were dropped.");
+                    sourceToTargetIndex.Add(-1);
                     continue;
                 }
 
+                bool hasExplicitCode = code.Length > 0;
                 byte flags = ParseLanguageFlags(item.GetScalar("Flags"), name.Length > 0 ? name : code, model);
                 if (code.Length == 0)
                 {
@@ -201,13 +244,29 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     name = code;
                 }
 
+                string key = (hasExplicitCode ? "code:" : "name:") + (hasExplicitCode ? code : name);
+                int existingIndex;
+                if (indexByKey.TryGetValue(key, out existingIndex))
+                {
+                    model.ParseWarnings.Add(
+                        "Language entry " + i + " repeats the code '" + code +
+                        "' of an earlier language and was mapped to the same column.");
+                    sourceToTargetIndex.Add(existingIndex);
+                    continue;
+                }
+
                 model.Languages.Add(new I2LanguageEntry
                 {
                     Name = name,
                     Code = code,
-                    Flags = flags
+                    Flags = flags,
+                    HasExplicitCode = hasExplicitCode
                 });
+                indexByKey[key] = model.Languages.Count - 1;
+                sourceToTargetIndex.Add(model.Languages.Count - 1);
             }
+
+            return sourceToTargetIndex.ToArray();
         }
 
         private static byte ParseLanguageFlags(string rawValue, string languageIdentifier, I2SourceModel model)
@@ -229,7 +288,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return 0;
         }
 
-        private static void ParseTerms(YamlNode source, I2SourceModel model)
+        private static void ParseTerms(YamlNode source, I2SourceModel model, int[] sourceToTargetIndex)
         {
             YamlNode termsNode = source.Get("mTerms");
             if (termsNode == null)
@@ -260,18 +319,40 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     continue;
                 }
 
+                bool hasExplicitTermType;
+                I2TermType termType = ParseTermType(
+                    item.GetScalar("TermType"),
+                    termKey,
+                    model,
+                    out hasExplicitTermType);
+
                 I2TermEntry entry = new I2TermEntry
                 {
                     Term = termKey,
-                    TermType = ParseTermType(item.GetScalar("TermType"), termKey, model),
+                    TermType = termType,
+                    HasExplicitTermType = hasExplicitTermType,
                     Description = item.GetScalar("Description") ?? string.Empty,
-                    Translations = ReadStringList(item.Get("Languages")),
-                    TranslationsTouch = ReadStringList(item.Get("Languages_Touch")),
-                    Flags = ParseTermFlags(item.Get("Flags"), termKey, model),
+                    Translations = ProjectTextValues(
+                        ReadStringList(item.Get("Languages")),
+                        sourceToTargetIndex,
+                        model,
+                        termKey,
+                        "translations",
+                        true),
+                    TranslationsTouch = ProjectTextValues(
+                        ReadStringList(item.Get("Languages_Touch")),
+                        sourceToTargetIndex,
+                        model,
+                        termKey,
+                        "touch translations",
+                        false),
+                    Flags = ProjectFlagValues(
+                        ParseTermFlags(item.Get("Flags"), termKey, model),
+                        sourceToTargetIndex,
+                        model,
+                        termKey),
                     SourceOrigin = SourceOriginValue
                 };
-
-                NormalizeTerm(entry, model);
 
                 int existingIndex;
                 if (termIndexByKey.TryGetValue(termKey, out existingIndex))
@@ -289,19 +370,181 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             }
         }
 
-        private static I2TermType ParseTermType(string rawValue, string termKey, I2SourceModel model)
+        private static List<string> ProjectTextValues(
+            List<string> rawValues,
+            int[] sourceToTargetIndex,
+            I2SourceModel model,
+            string termKey,
+            string label,
+            bool padWhenEmpty)
         {
+            List<string> projected = new List<string>();
+            if (model.Languages.Count == 0)
+            {
+                if (rawValues != null)
+                {
+                    projected.AddRange(rawValues);
+                }
+
+                return projected;
+            }
+
+            if (rawValues == null || (rawValues.Count == 0 && !padWhenEmpty))
+            {
+                return projected;
+            }
+
+            for (int i = 0; i < model.Languages.Count; i++)
+            {
+                projected.Add(string.Empty);
+            }
+
+            bool warnedAboutExtra = false;
+            for (int i = 0; i < rawValues.Count; i++)
+            {
+                int target = i < sourceToTargetIndex.Length ? sourceToTargetIndex[i] : -1;
+                if (target < 0)
+                {
+                    if (i >= sourceToTargetIndex.Length && !warnedAboutExtra)
+                    {
+                        warnedAboutExtra = true;
+                        model.ParseWarnings.Add(
+                            "Term '" + termKey + "' has " + rawValues.Count + " " + label +
+                            " but only " + model.Languages.Count +
+                            " language columns; the extra values were dropped.");
+                    }
+
+                    continue;
+                }
+
+                string value = rawValues[i] ?? string.Empty;
+                string current = projected[target];
+                if (string.IsNullOrEmpty(current))
+                {
+                    projected[target] = value;
+                }
+                else if (!string.IsNullOrEmpty(value) && !string.Equals(current, value, StringComparison.Ordinal))
+                {
+                    model.ParseWarnings.Add(
+                        "Term '" + termKey + "' has conflicting " + label + " for language '" +
+                        DescribeLanguage(model.Languages[target]) + "'; the first value was kept.");
+                }
+            }
+
+            return projected;
+        }
+
+        private static List<byte> ProjectFlagValues(
+            List<byte> rawValues,
+            int[] sourceToTargetIndex,
+            I2SourceModel model,
+            string termKey)
+        {
+            List<byte> projected = new List<byte>();
+            if (model.Languages.Count == 0)
+            {
+                if (rawValues != null)
+                {
+                    projected.AddRange(rawValues);
+                }
+
+                return projected;
+            }
+
+            for (int i = 0; i < model.Languages.Count; i++)
+            {
+                projected.Add(0);
+            }
+
+            if (rawValues == null)
+            {
+                return projected;
+            }
+
+            bool warnedAboutExtra = false;
+            for (int i = 0; i < rawValues.Count; i++)
+            {
+                int target = i < sourceToTargetIndex.Length ? sourceToTargetIndex[i] : -1;
+                if (target < 0)
+                {
+                    if (i >= sourceToTargetIndex.Length && !warnedAboutExtra)
+                    {
+                        warnedAboutExtra = true;
+                        model.ParseWarnings.Add(
+                            "Term '" + termKey + "' has more flags than language columns; " +
+                            "the extra flags were dropped.");
+                    }
+
+                    continue;
+                }
+
+                byte value = rawValues[i];
+                byte current = projected[target];
+                if (current == 0 && value != 0)
+                {
+                    projected[target] = value;
+                }
+                else if (current != 0 && value != 0 && current != value)
+                {
+                    model.ParseWarnings.Add(
+                        "Term '" + termKey + "' has conflicting flags for language '" +
+                        DescribeLanguage(model.Languages[target]) + "'; the first value was kept.");
+                }
+            }
+
+            return projected;
+        }
+
+        private static string DescribeLanguage(I2LanguageEntry language)
+        {
+            if (language == null)
+            {
+                return "unknown";
+            }
+
+            if (!string.IsNullOrEmpty(language.Code))
+            {
+                return language.Code;
+            }
+
+            if (!string.IsNullOrEmpty(language.Name))
+            {
+                return language.Name;
+            }
+
+            return "unknown";
+        }
+
+        /// <summary>
+        /// Parses an I2 <c>TermType</c>. Numeric values must map to a defined
+        /// <see cref="I2TermType"/>; textual values must be a single exact enum name. Values such
+        /// as <c>Font,Texture</c> are rejected instead of being interpreted as an enum flag
+        /// combination (which would silently resolve to <see cref="I2TermType.AudioClip"/>).
+        /// </summary>
+        private static I2TermType ParseTermType(
+            string rawValue,
+            string termKey,
+            I2SourceModel model,
+            out bool isExplicit)
+        {
+            isExplicit = false;
             if (string.IsNullOrEmpty(rawValue))
             {
                 return I2TermType.Text;
             }
 
             string trimmed = rawValue.Trim();
+            if (trimmed.Length == 0)
+            {
+                return I2TermType.Text;
+            }
+
             int numeric;
             if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out numeric))
             {
-                if (Enum.IsDefined(typeof(I2TermType), numeric))
+                if (numeric >= 0 && Enum.IsDefined(typeof(I2TermType), numeric))
                 {
+                    isExplicit = true;
                     return (I2TermType)numeric;
                 }
 
@@ -311,16 +554,41 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return I2TermType.Text;
             }
 
-            I2TermType namedType;
-            if (Enum.TryParse(trimmed, true, out namedType))
+            if (trimmed.IndexOf(',') >= 0 || ContainsWhitespace(trimmed))
             {
-                return namedType;
+                model.ParseWarnings.Add(
+                    "Term '" + termKey + "' has an unsupported TermType value '" + trimmed +
+                    "'; only a single I2 term type name is accepted and the type defaulted to Text.");
+                return I2TermType.Text;
+            }
+
+            string[] names = Enum.GetNames(typeof(I2TermType));
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (string.Equals(names[i], trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    isExplicit = true;
+                    return (I2TermType)Enum.Parse(typeof(I2TermType), names[i]);
+                }
             }
 
             model.ParseWarnings.Add(
                 "Term '" + termKey + "' has an unrecognized TermType value '" + trimmed +
                 "'; the type defaulted to Text.");
             return I2TermType.Text;
+        }
+
+        private static bool ContainsWhitespace(string value)
+        {
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (char.IsWhiteSpace(value[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static List<string> ReadStringList(YamlNode node)
@@ -435,49 +703,16 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             return true;
         }
 
-        private static void NormalizeTerm(I2TermEntry entry, I2SourceModel model)
-        {
-            if (model.Languages.Count == 0)
-            {
-                return;
-            }
-
-            if (entry.Translations.Count > model.Languages.Count)
-            {
-                model.ParseWarnings.Add(
-                    "Term '" + entry.Term + "' has " + entry.Translations.Count +
-                    " translations but only " + model.Languages.Count +
-                    " languages; the extra translations were dropped.");
-                entry.Translations.RemoveRange(
-                    model.Languages.Count,
-                    entry.Translations.Count - model.Languages.Count);
-            }
-
-            while (entry.Translations.Count < model.Languages.Count)
-            {
-                entry.Translations.Add(string.Empty);
-            }
-
-            if (entry.Flags.Count > model.Languages.Count)
-            {
-                model.ParseWarnings.Add(
-                    "Term '" + entry.Term + "' has more flags than languages; the extra flags were dropped.");
-                entry.Flags.RemoveRange(model.Languages.Count, entry.Flags.Count - model.Languages.Count);
-            }
-
-            while (entry.Flags.Count < model.Languages.Count)
-            {
-                entry.Flags.Add(0);
-            }
-        }
-
         private static void MergeDuplicateTerm(I2TermEntry existing, I2TermEntry incoming, I2SourceModel model)
         {
-            if (existing.TermType == I2TermType.Text && incoming.TermType != I2TermType.Text)
+            if (!existing.HasExplicitTermType && incoming.HasExplicitTermType)
             {
                 existing.TermType = incoming.TermType;
+                existing.HasExplicitTermType = true;
             }
-            else if (existing.TermType != incoming.TermType && incoming.TermType != I2TermType.Text)
+            else if (existing.HasExplicitTermType &&
+                     incoming.HasExplicitTermType &&
+                     existing.TermType != incoming.TermType)
             {
                 model.ParseWarnings.Add(
                     "Duplicate term '" + existing.Term +
@@ -512,6 +747,14 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 else if (existing.Flags[i] == 0 && incoming.Flags[i] != 0)
                 {
                     existing.Flags[i] = incoming.Flags[i];
+                }
+                else if (existing.Flags[i] != 0 &&
+                         incoming.Flags[i] != 0 &&
+                         existing.Flags[i] != incoming.Flags[i])
+                {
+                    model.ParseWarnings.Add(
+                        "Duplicate term '" + existing.Term + "' has conflicting flags for language index " +
+                        i + "; the first value was kept.");
                 }
             }
         }
@@ -644,44 +887,71 @@ namespace LocSuite.I2Migrator.Editor.Parsing
             public int Indent;
             public string Text;
             public bool IsBlank;
+            public int LineNumber;
+        }
+
+        private sealed class YamlDocument
+        {
+            public long FileId;
+            public YamlNode Root;
         }
 
         private sealed class YamlDocumentReader
         {
             private readonly List<YamlLine> _lines;
             private int _position;
+            private int _scalarLineNumber;
 
             private YamlDocumentReader(List<YamlLine> lines)
             {
                 _lines = lines;
                 _position = 0;
+                _scalarLineNumber = 0;
             }
 
-            public static List<YamlNode> ReadDocuments(string content)
+            public static List<YamlDocument> ReadDocuments(string content)
             {
-                List<List<YamlLine>> documentLines = SplitDocuments(content);
-                List<YamlNode> documents = new List<YamlNode>();
-                for (int i = 0; i < documentLines.Count; i++)
+                List<DocumentChunk> chunks = SplitDocuments(content);
+                List<YamlDocument> documents = new List<YamlDocument>();
+                for (int i = 0; i < chunks.Count; i++)
                 {
-                    YamlDocumentReader reader = new YamlDocumentReader(documentLines[i]);
+                    YamlDocumentReader reader = new YamlDocumentReader(chunks[i].Lines);
                     YamlNode root = reader.ReadRoot();
                     if (root != null)
                     {
-                        documents.Add(root);
+                        documents.Add(new YamlDocument
+                        {
+                            FileId = chunks[i].FileId,
+                            Root = root
+                        });
                     }
                 }
 
                 return documents;
             }
 
-            private static List<List<YamlLine>> SplitDocuments(string content)
+            private sealed class DocumentChunk
             {
-                List<List<YamlLine>> documents = new List<List<YamlLine>>();
-                List<YamlLine> current = new List<YamlLine>();
+                public long FileId;
+                public List<YamlLine> Lines = new List<YamlLine>();
+            }
+
+            private static List<DocumentChunk> SplitDocuments(string content)
+            {
+                List<DocumentChunk> documents = new List<DocumentChunk>();
+                DocumentChunk current = new DocumentChunk();
                 string normalized = content.Replace("\r\n", "\n").Replace('\r', '\n');
                 string[] rawLines = normalized.Split('\n');
 
-                for (int i = 0; i < rawLines.Length; i++)
+                // A trailing newline produces one artifact empty line; it is not a blank YAML
+                // line and must not count towards a '+'-chomped block scalar.
+                int lineCount = rawLines.Length;
+                if (lineCount > 0 && rawLines[lineCount - 1].Length == 0)
+                {
+                    lineCount--;
+                }
+
+                for (int i = 0; i < lineCount; i++)
                 {
                     string raw = rawLines[i];
                     if (raw.Length > 0 && raw[0] == '\uFEFF')
@@ -696,12 +966,13 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                     if (raw.StartsWith("---", StringComparison.Ordinal))
                     {
-                        if (current.Count > 0)
+                        if (current.Lines.Count > 0)
                         {
                             documents.Add(current);
-                            current = new List<YamlLine>();
+                            current = new DocumentChunk();
                         }
 
+                        current.FileId = ParseFileId(raw);
                         continue;
                     }
 
@@ -717,20 +988,54 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         continue;
                     }
 
-                    current.Add(new YamlLine
+                    current.Lines.Add(new YamlLine
                     {
                         Indent = indent,
                         Text = text,
-                        IsBlank = text.Length == 0
+                        IsBlank = text.Length == 0,
+                        LineNumber = i + 1
                     });
                 }
 
-                if (current.Count > 0)
+                if (current.Lines.Count > 0)
                 {
                     documents.Add(current);
                 }
 
                 return documents;
+            }
+
+            private static long ParseFileId(string headerLine)
+            {
+                int ampersand = headerLine.IndexOf('&');
+                if (ampersand < 0)
+                {
+                    return 0;
+                }
+
+                int start = ampersand + 1;
+                int end = start;
+                while (end < headerLine.Length && headerLine[end] >= '0' && headerLine[end] <= '9')
+                {
+                    end++;
+                }
+
+                if (end == start)
+                {
+                    return 0;
+                }
+
+                long fileId;
+                if (long.TryParse(
+                        headerLine.Substring(start, end - start),
+                        NumberStyles.Integer,
+                        CultureInfo.InvariantCulture,
+                        out fileId))
+                {
+                    return fileId;
+                }
+
+                return 0;
             }
 
             private YamlNode ReadRoot()
@@ -802,6 +1107,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                     string key = UnquoteKey(line.Text.Substring(0, colon).Trim());
                     string rest = line.Text.Substring(colon + 1).Trim();
+                    _scalarLineNumber = line.LineNumber;
                     _position++;
 
                     YamlNode value = ReadValue(rest, indent);
@@ -829,6 +1135,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     }
 
                     string itemText = line.Text.Length > 1 ? line.Text.Substring(2).Trim() : string.Empty;
+                    _scalarLineNumber = line.LineNumber;
                     _position++;
 
                     if (itemText.Length == 0)
@@ -892,7 +1199,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 if (rest[0] == '|' || rest[0] == '>')
                 {
-                    return YamlNode.NewScalar(ReadBlockScalar(rest[0], ownerIndent));
+                    return YamlNode.NewScalar(ReadBlockScalar(rest, ownerIndent));
                 }
 
                 return ReadScalarItem(rest, ownerIndent);
@@ -906,6 +1213,11 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 }
 
                 char first = text[0];
+                if (first == '|' || first == '>')
+                {
+                    return YamlNode.NewScalar(ReadBlockScalar(text, ownerIndent));
+                }
+
                 if (first == '[')
                 {
                     return ReadFlowSequence(text);
@@ -918,12 +1230,12 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 if (first == '\'')
                 {
-                    return YamlNode.NewScalar(DecodeSingleQuoted(text, ConsumeContinuationLine));
+                    return YamlNode.NewScalar(DecodeSingleQuoted(text, ConsumeContinuationLine, _scalarLineNumber));
                 }
 
                 if (first == '"')
                 {
-                    return YamlNode.NewScalar(DecodeDoubleQuoted(text, ConsumeContinuationLine));
+                    return YamlNode.NewScalar(DecodeDoubleQuoted(text, ConsumeContinuationLine, _scalarLineNumber));
                 }
 
                 return YamlNode.NewScalar(ReadFoldedScalar(text, ownerIndent));
@@ -997,8 +1309,22 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return builder.ToString();
             }
 
-            private string ReadBlockScalar(char indicator, int ownerIndent)
+            private string ReadBlockScalar(string indicatorText, int ownerIndent)
             {
+                char style = indicatorText[0];
+                char chomping = ' ';
+                for (int i = 1; i < indicatorText.Length; i++)
+                {
+                    char c = indicatorText[i];
+                    if (c == '-' || c == '+')
+                    {
+                        chomping = c;
+                        continue;
+                    }
+
+                    break;
+                }
+
                 List<string> collected = new List<string>();
                 while (_position < _lines.Count)
                 {
@@ -1012,31 +1338,65 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     _position++;
                 }
 
-                if (indicator == '|')
+                int lastContent = collected.Count - 1;
+                while (lastContent >= 0 && collected[lastContent].Length == 0)
                 {
-                    return string.Join("\n", collected);
+                    lastContent--;
                 }
 
-                StringBuilder builder = new StringBuilder();
-                int pendingBreaks = 0;
-                for (int i = 0; i < collected.Count; i++)
+                int trailingBlankLines = collected.Count - 1 - lastContent;
+                if (lastContent < 0)
                 {
-                    if (collected[i].Length == 0)
-                    {
-                        pendingBreaks++;
-                        continue;
-                    }
-
-                    if (builder.Length > 0)
-                    {
-                        builder.Append(pendingBreaks == 0 ? " " : (pendingBreaks == 1 ? "\n" : new string('\n', pendingBreaks)));
-                    }
-
-                    pendingBreaks = 0;
-                    builder.Append(collected[i]);
+                    return chomping == '+' ? new string('\n', collected.Count) : string.Empty;
                 }
 
-                return builder.ToString();
+                StringBuilder body = new StringBuilder();
+                if (style == '|')
+                {
+                    for (int i = 0; i <= lastContent; i++)
+                    {
+                        if (i > 0)
+                        {
+                            body.Append('\n');
+                        }
+
+                        body.Append(collected[i]);
+                    }
+                }
+                else
+                {
+                    int pendingBreaks = 0;
+                    bool hasContent = false;
+                    for (int i = 0; i <= lastContent; i++)
+                    {
+                        if (collected[i].Length == 0)
+                        {
+                            pendingBreaks++;
+                            continue;
+                        }
+
+                        if (hasContent)
+                        {
+                            body.Append(pendingBreaks == 0 ? " " : new string('\n', pendingBreaks));
+                        }
+
+                        pendingBreaks = 0;
+                        hasContent = true;
+                        body.Append(collected[i]);
+                    }
+                }
+
+                if (chomping == '-')
+                {
+                    return body.ToString();
+                }
+
+                if (chomping == '+')
+                {
+                    return body.ToString() + new string('\n', 1 + trailingBlankLines);
+                }
+
+                return body.ToString() + "\n";
             }
 
             private string ReadBalancedFlow(string text, char open, char close)
@@ -1218,7 +1578,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 if (text.Length >= 2 && text[0] == '"' && text[text.Length - 1] == '"')
                 {
-                    return DecodeDoubleQuoted(text, null);
+                    return DecodeDoubleQuoted(text, null, 0);
                 }
 
                 return text;
@@ -1236,7 +1596,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 return line.IsBlank ? string.Empty : line.Text;
             }
 
-            private static string DecodeSingleQuoted(string text, Func<string> nextLineProvider)
+            private static string DecodeSingleQuoted(string text, Func<string> nextLineProvider, int openingLine)
             {
                 StringBuilder builder = new StringBuilder();
                 string current = text;
@@ -1263,19 +1623,39 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         index++;
                     }
 
-                    string nextLine = nextLineProvider == null ? null : nextLineProvider();
-                    if (nextLine == null)
+                    if (nextLineProvider == null)
                     {
-                        return builder.ToString();
+                        throw CreateUnterminatedQuoteError("single", openingLine);
                     }
 
-                    builder.Append(' ');
+                    int blankLines = 0;
+                    string nextLine = nextLineProvider();
+                    while (nextLine != null && nextLine.Length == 0)
+                    {
+                        blankLines++;
+                        nextLine = nextLineProvider();
+                    }
+
+                    if (nextLine == null)
+                    {
+                        throw CreateUnterminatedQuoteError("single", openingLine);
+                    }
+
+                    if (blankLines == 0)
+                    {
+                        builder.Append(' ');
+                    }
+                    else
+                    {
+                        builder.Append('\n', blankLines);
+                    }
+
                     current = nextLine;
                     index = 0;
                 }
             }
 
-            private static string DecodeDoubleQuoted(string text, Func<string> nextLineProvider)
+            private static string DecodeDoubleQuoted(string text, Func<string> nextLineProvider, int openingLine)
             {
                 StringBuilder builder = new StringBuilder();
                 List<byte> pendingBytes = new List<byte>();
@@ -1303,14 +1683,21 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                         if (index + 1 >= current.Length)
                         {
+                            // A backslash at the end of the line is an escaped line break: the
+                            // lines are joined with no separator and the continuation line's
+                            // leading whitespace is stripped.
                             FlushUtf8Bytes(builder, pendingBytes);
-                            string continued = nextLineProvider == null ? null : nextLineProvider();
-                            if (continued == null)
+                            if (nextLineProvider == null)
                             {
-                                return builder.ToString();
+                                throw CreateUnterminatedQuoteError("double", openingLine);
                             }
 
-                            builder.Append(' ');
+                            string continued = nextLineProvider();
+                            if (continued == null)
+                            {
+                                throw CreateUnterminatedQuoteError("double", openingLine);
+                            }
+
                             current = continued;
                             index = 0;
                             continue;
@@ -1323,7 +1710,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                         {
                             case 'x':
                             {
-                                int hexValue;
+                                long hexValue;
                                 if (index + 1 < current.Length &&
                                     TryParseHex(current.Substring(index, 2), out hexValue))
                                 {
@@ -1342,7 +1729,7 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                             case 'u':
                             {
                                 FlushUtf8Bytes(builder, pendingBytes);
-                                int codePoint;
+                                long codePoint;
                                 if (index + 3 < current.Length &&
                                     TryParseHex(current.Substring(index, 4), out codePoint))
                                 {
@@ -1360,11 +1747,12 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                             case 'U':
                             {
                                 FlushUtf8Bytes(builder, pendingBytes);
-                                int codePoint;
+                                long codePoint;
                                 if (index + 7 < current.Length &&
-                                    TryParseHex(current.Substring(index, 8), out codePoint))
+                                    TryParseHex(current.Substring(index, 8), out codePoint) &&
+                                    IsValidCodePoint(codePoint))
                                 {
-                                    builder.Append(char.ConvertFromUtf32(codePoint));
+                                    builder.Append(char.ConvertFromUtf32((int)codePoint));
                                     index += 8;
                                 }
                                 else
@@ -1448,16 +1836,54 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                     }
 
                     FlushUtf8Bytes(builder, pendingBytes);
-                    string nextLine = nextLineProvider == null ? null : nextLineProvider();
-                    if (nextLine == null)
+                    if (nextLineProvider == null)
                     {
-                        return builder.ToString();
+                        throw CreateUnterminatedQuoteError("double", openingLine);
                     }
 
-                    builder.Append(' ');
+                    int blankLines = 0;
+                    string nextLine = nextLineProvider();
+                    while (nextLine != null && nextLine.Length == 0)
+                    {
+                        blankLines++;
+                        nextLine = nextLineProvider();
+                    }
+
+                    if (nextLine == null)
+                    {
+                        throw CreateUnterminatedQuoteError("double", openingLine);
+                    }
+
+                    if (blankLines == 0)
+                    {
+                        builder.Append(' ');
+                    }
+                    else
+                    {
+                        builder.Append('\n', blankLines);
+                    }
+
                     current = nextLine;
                     index = 0;
                 }
+            }
+
+            private static FormatException CreateUnterminatedQuoteError(string quoteStyle, int openingLine)
+            {
+                return new FormatException(
+                    "Unterminated " + quoteStyle + "-quoted scalar opened at line " +
+                    openingLine.ToString(CultureInfo.InvariantCulture) +
+                    ". Add the missing closing quote before the next mapping key or term.");
+            }
+
+            private static bool IsValidCodePoint(long codePoint)
+            {
+                if (codePoint < 0 || codePoint > 0x10FFFF)
+                {
+                    return false;
+                }
+
+                return codePoint < 0xD800 || codePoint > 0xDFFF;
             }
 
             private static void FlushUtf8Bytes(StringBuilder builder, List<byte> pendingBytes)
@@ -1470,20 +1896,14 @@ namespace LocSuite.I2Migrator.Editor.Parsing
                 byte[] data = pendingBytes.ToArray();
                 pendingBytes.Clear();
 
-                try
-                {
-                    builder.Append(StrictUtf8.GetString(data));
-                }
-                catch (DecoderFallbackException)
-                {
-                    for (int i = 0; i < data.Length; i++)
-                    {
-                        builder.Append((char)data[i]);
-                    }
-                }
+                // Non-throwing UTF-8 decoding: invalid bytes become U+FFFD instead of turning
+                // neighbouring multibyte characters into Latin-1 mojibake.
+                builder.Append(RelaxedUtf8.GetString(data));
             }
 
-            private static bool TryParseHex(string text, out int value)
+            private static readonly UTF8Encoding RelaxedUtf8 = new UTF8Encoding(false, false);
+
+            private static bool TryParseHex(string text, out long value)
             {
                 value = 0;
                 if (text.Length == 0)

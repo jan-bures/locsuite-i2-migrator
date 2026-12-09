@@ -18,6 +18,14 @@ namespace LocSuite.I2Migrator.Editor.Model
     /// </summary>
     public sealed class MigrationOptions
     {
+        private Dictionary<string, string> _localeCodeOverrides =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "zh-CN", "zh-Hans" },
+                { "zh-TW", "zh-Hant" },
+                { "zh-HK", "zh-Hant-HK" }
+            };
+
         /// <summary>Table name used by <see cref="TableSplitStrategy.SingleTable"/> or for unprefixed keys.</summary>
         public string DefaultTableName { get; set; } = "Localization";
 
@@ -32,15 +40,23 @@ namespace LocSuite.I2Migrator.Editor.Model
 
         /// <summary>
         /// I2 language code to Unity locale code overrides. The dictionary is case-insensitive
-        /// so lookups do not depend on how a source spells the I2 code.
+        /// so lookups do not depend on how a source spells the I2 code. Assigning a new
+        /// dictionary rebuilds it with the same comparer, so case-insensitivity is preserved.
         /// </summary>
-        public Dictionary<string, string> LocaleCodeOverrides { get; set; } =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, string> LocaleCodeOverrides
+        {
+            get
             {
-                { "zh-CN", "zh-Hans" },
-                { "zh-TW", "zh-Hant" },
-                { "zh-HK", "zh-Hant-HK" }
-            };
+                return _localeCodeOverrides;
+            }
+
+            set
+            {
+                _localeCodeOverrides = value == null
+                    ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(value, StringComparer.OrdinalIgnoreCase);
+            }
+        }
 
         /// <summary>Convert I2 <c>{[PARAM]}</c> placeholders to Unity Smart String fields.</summary>
         public bool ConvertParametersToSmartStrings { get; set; } = true;
