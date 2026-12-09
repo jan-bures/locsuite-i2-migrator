@@ -1,12 +1,13 @@
 {
   "name": "dev.janbures.locsuite.i2-migrator",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "displayName": "LocSuite I2 Migrator",
   "description": "Free MIT Unity 6 Editor tool to migrate I2 Localization assets, CSV exports, and scene/prefab bindings to Unity Localization (com.unity.localization).",
   "unity": "6000.0",
   "license": "MIT",
   "licensesUrl": "https://github.com/jan-bures/locsuite-i2-migrator/blob/main/LICENSE",
   "documentationUrl": "https://github.com/jan-bures/locsuite-i2-migrator#readme",
+  "changelogUrl": "https://github.com/jan-bures/locsuite-i2-migrator/blob/main/Packages/dev.janbures.locsuite.i2-migrator/CHANGELOG.md",
   "author": {
     "name": "Jan Bureš",
     "email": "support@janbures.dev",
@@ -21,6 +22,7 @@
     "locsuite"
   ],
   "dependencies": {
-    "com.unity.localization": "1.5.0"
+    "com.unity.localization": "1.5.14",
+    "com.unity.ugui": "2.0.0"
   }
 }

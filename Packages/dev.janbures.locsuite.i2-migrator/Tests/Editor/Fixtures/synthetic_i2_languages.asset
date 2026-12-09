@@ -1,0 +1,101 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8a1d0f0f9b0e4c9e8f7a6b5c4d3e2f10, type: 3}
+  m_Name: I2Languages
+  m_EditorClassIdentifier: 
+  mSource:
+    mVersion: 0
+    mLanguages:
+    - Name: English
+      Code: en
+      Flags: 0
+    - Name: Japanese
+      Code: ja
+      Flags: 0
+    - Name: Chinese (Simplified)
+      Code: zh-CN
+      Flags: 1
+    - Name: French
+      Code: fr
+      Flags: 0
+    mTerms:
+    - Term: UI/Menu/Play
+      TermType: 0
+      Description: Play button label
+      Languages:
+      - Play
+      - "\xE9\x96\x8B\xE5\xA7\x8B"
+      - "\xE5\xBC\x80\xE5\xA7\x8B"
+      - Jouer
+      Languages_Touch: []
+      Flags: 00000000
+    - Term: UI/Menu/Quit
+      TermType: 0
+      Description: 
+      Languages:
+      - Quit
+      - "\xE7\xB5\x82\xE4\xBA\x86"
+      - "\xE9\x80\x80\xE5\x87\xBA"
+      - Quitter
+      Languages_Touch: []
+      Flags: 00000000
+    - Term: Dialogue/Greeting
+      TermType: 0
+      Description: Greeting shown when a conversation starts
+      Languages:
+      - Hello, traveler. Welcome to the
+        valley of the ancients.
+      - "\xE3\x81\x93\xE3\x82\x93\xE3\x81\xAB\xE3\x81\xA1\xE3\x81\xAF"
+      - "\xE4\xBD\xA0\xE5\xA5\xBD"
+      - "Bonjour, voyageur. Bienvenue dans la vall\xC3\xA9e des anciens."
+      Languages_Touch: ["Touch to continue", "", "", "Touchez pour continuer"]
+      Flags: 00010000
+    - Term: UI/HUD/Score
+      TermType: 0
+      Description: Score label with two runtime parameters
+      Languages:
+      - "{[PLAYER_NAME]} scored {[SCORE]} points"
+      - "\xE3\x82\xB9\xE3\x82\xB3\xE3\x82\xA2: {[SCORE]}"
+      - "\xE5\xBE\x97\xE5\x88\x86: {[SCORE]}"
+      - "{[PLAYER_NAME]} a marqu\xC3\xA9 {[SCORE]} points"
+      Languages_Touch: []
+      Flags: 00000000
+    - Term: Characters/Player/Sprite
+      TermType: 5
+      Description: Sprite reference for the player portrait
+      Languages:
+      - PlayerPortrait
+      - 
+      - 
+      - 
+      Languages_Touch: []
+      Flags: 00000000
+    - Term: UI/Fonts/Heading
+      TermType: 1
+      Description: Heading font override
+      Languages:
+      - HeadingFont
+      - 
+      - 
+      - 
+      Languages_Touch: []
+      Flags: 00000000
+    - Term: Dialogue/AppleCount
+      TermType: 0
+      Description: Plural example using I2 plural tags
+      Languages:
+      - "{PLAYER} has [i2p_One] an apple [i2p_Other] apples"
+      - 
+      - 
+      - 
+      Languages_Touch: []
+      Flags: 00000000

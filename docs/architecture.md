@@ -59,10 +59,11 @@ Packages/dev.janbures.locsuite.i2-migrator/
 3. **Apply (Non-Destructive Option):**
    - Create/update `Locale` assets and `StringTableCollection`s (preserving existing Unity entries on re-run via idempotent upsert).
    - Wire `LocalizeStringEvent` / `LocalizeSpriteEvent` (with option to keep I2 components disabled during verification or remove them cleanly).
-   - Export `LocSuite_I2MigrationReport.md` and `.json` with every migrated item, every C# callsite needing manual swap, and every I2 secondary font override (noting per-language font switching as the next step in **LocSuite**).
+   - Export `migration-report.md` and `migration-report.json` with every migrated item, every C# callsite needing manual swap, and every I2 secondary font override (noting per-language font switching as the next step in **LocSuite**).
 
 ## 4. Verification Matrix
 
-- **Unity 6.3:** `6000.3.11f1` (batchmode NUnit EditMode tests)
-- **Unity 6.6:** `6000.6.8f1` (batchmode NUnit EditMode tests)
-- **Zero warnings:** Package compiles with zero compiler warnings on both versions.
+- **Unity 6.0 (floor):** `6000.0.85f2` (batchmode NUnit EditMode tests & headless CLI smoke via disposable project; declared floor `"unity": "6000.0"`)
+- **Unity 6.3:** `6000.3.11f1` (batchmode NUnit EditMode tests & headless CLI smoke)
+- **Unity 6.6:** `6000.6.8f1` (batchmode NUnit EditMode tests & headless CLI smoke)
+- **Zero compiler/package warnings:** Package compiles and executes tests with zero compiler warnings and zero package warnings across all three versions.

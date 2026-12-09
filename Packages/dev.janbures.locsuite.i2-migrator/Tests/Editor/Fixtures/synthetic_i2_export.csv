@@ -1,0 +1,10 @@
+Key,Type,Desc,English [en],Chinese (Simplified) [zh-CN],Japanese [ja]
+UI/Menu/Play,Text,"Primary action, opens the level",Play,开始,開始
+UI/Menu/Quit,Text,Quit to desktop,Quit,退出,終了
+Dialogue/Intro,Text,"Multiline greeting:
+
+Second paragraph with a comma, and ""quoted"" words.",Hello,,こんにちは
+UI/Score,Text,Score label with runtime parameters,"{[PLAYER_NAME]} scored {[SCORE]} points","{[PLAYER_NAME]} 得分 {[SCORE]}","{[SCORE]} 点"
+Sprites/Player,5,Sprite reference,PlayerPortrait,,
+Fonts/Heading,Font,Font override for headings,HeadingFont,,
+BareLanguage,Text,Uses a bare language header,Value,,

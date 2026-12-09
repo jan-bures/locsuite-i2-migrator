@@ -1,0 +1,196 @@
+name: PR Gate
+
+# Fast, secret-free gate for pull requests. Runs ONLY checks that are safe
+# on untrusted fork PRs: YAML/PowerShell syntax validation, the static
+# release-candidate gate, the pure-C# NUnit suite (no Unity required), and a
+# smoke test of the Unity log/XML evaluator. No secrets, no Unity license,
+# no self-hosted or paid runners.
+#
+# NOTE: never use pull_request_target here - fork PR code must never run
+# with access to repository secrets.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-free-checks:
+    name: Secret-free checks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate workflow YAML syntax
+        run: |
+          python3 - <<'PY'
+          import glob, sys, yaml
+          files = sorted(glob.glob('.github/workflows/*.yml') + glob.glob('.github/workflows/*.yaml'))
+          if not files:
+              print('No workflow files found', file=sys.stderr)
+              sys.exit(1)
+          for path in files:
+              with open(path, 'r', encoding='utf-8') as fh:
+                  yaml.safe_load(fh)
+              print(f'OK: {path}')
+          PY
+
+      - name: Preflight compatibility matrix plan (all dispatch modes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Extract the REAL plan script from unity-compatibility.yml and run
+          # it locally for every workflow_dispatch mode, with empty and
+          # populated optional version vars. Asserts every emitted matrix=
+          # line is single-line JSON containing an "include" array - the
+          # contract $GITHUB_OUTPUT + fromJSON(needs.plan.outputs.matrix)
+          # depend on.
+          python3 - <<'PY'
+          import yaml
+          with open('.github/workflows/unity-compatibility.yml', encoding='utf-8') as fh:
+              doc = yaml.safe_load(fh)
+          step = next(s for s in doc['jobs']['plan']['steps'] if s.get('id') == 'plan')
+          with open('/tmp/locsuite-plan.sh', 'w', encoding='utf-8', newline='\n') as fh:
+              fh.write(step['run'])
+          print('Extracted plan script (%d chars)' % len(step['run']))
+          PY
+
+          fail=0
+          run_plan() {
+            local mode="$1" v1="$2" v2="$3" v3="$4" v4="$5" v5="$6" v7="$7" v0="$8"
+            local out payload
+            out="$(mktemp)"
+            if ! env EVENT_NAME=workflow_dispatch INPUT_MODE="$mode" \
+                 V6001="$v1" V6002="$v2" V6003="$v3" V6004="$v4" V6005="$v5" \
+                 V6007="$v7" V7000="$v0" GITHUB_OUTPUT="$out" \
+                 bash /tmp/locsuite-plan.sh > "/tmp/locsuite-plan-$mode.log" 2>&1; then
+              echo "FAIL: plan script exited non-zero for mode=$mode"
+              cat "/tmp/locsuite-plan-$mode.log"
+              fail=1
+              rm -f "$out"
+              return
+            fi
+            if [ "$(grep -c '^matrix=' "$out" || true)" -ne 1 ]; then
+              echo "FAIL: mode=$mode did not emit exactly one matrix= line"
+              cat "$out"
+              fail=1
+              rm -f "$out"
+              return
+            fi
+            payload="$(sed -n 's/^matrix=//p' "$out")"
+            if ! printf '%s' "$payload" | jq -e -c 'type == "object" and (.include | type == "array")' >/dev/null; then
+              echo "FAIL: mode=$mode matrix is not single-line valid JSON with include[]"
+              printf '%s\n' "$payload" | head -5
+              fail=1
+              rm -f "$out"
+              return
+            fi
+            echo "OK: mode=$mode include=$(printf '%s' "$payload" | jq '.include | length') -> $payload"
+            rm -f "$out"
+          }
+
+          for mode in smoke-6.0 main-core full-6.0-to-6.6 full-with-previews; do
+            run_plan "$mode" "" "" "" "" "" "" ""
+            run_plan "$mode" "6000.1.2f1" "6000.2.0f1" "6000.3.9f1" "6000.4.0f1" "6000.5.0f1" "6000.7.0a1" "7000.0.0a1"
+          done
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "Matrix plan preflight: PASS (8 runs, all single-line JSON with include[])"
+
+      - name: Parse-check PowerShell scripts (AST)
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem -Path scripts -Filter *.ps1 -File | ForEach-Object {
+              $tokens = $null
+              $errors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+              if ($errors -and $errors.Count -gt 0) {
+                  $failed = $true
+                  foreach ($e in $errors) { Write-Host "PARSE ERROR $($_.Name): $($e.Message)" }
+              } else {
+                  Write-Host "OK: $($_.Name)"
+              }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Pure-C# unit tests (no Unity required)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1 -Configuration Release
+
+      - name: Evaluator gate smoke test (synthetic fixtures)
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'evaluator-smoke'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+          # Passing fixture: clean NUnit XML + clean log.
+          $passXml = Join-Path $work 'pass.xml'
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <test-run type="TestRun" result="Passed" total="3" passed="3" failed="0" skipped="0" inconclusive="0">
+            <test-suite type="Assembly" name="LocSuite.I2Migrator.Editor.Tests.dll" result="Passed" total="3" passed="3" failed="0">
+              <test-case fullname="LocSuite.I2Migrator.Editor.Tests.DemoTests.T1" result="Passed" />
+            </test-suite>
+          </test-run>
+          '@ | Set-Content -LiteralPath $passXml -Encoding UTF8
+          $passLog = Join-Path $work 'pass.log'
+          "Unity Editor log - everything nominal." | Set-Content -LiteralPath $passLog -Encoding UTF8
+
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $passXml -LogPath $passLog -UnityExitCode 0
+          if ($LASTEXITCODE -ne 0) { throw "Evaluator smoke test: clean fixture was rejected" }
+
+          # Failing fixture: one failed test must be rejected.
+          $failXml = Join-Path $work 'fail.xml'
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <test-run type="TestRun" result="Failed" total="3" passed="2" failed="1" skipped="0" inconclusive="0">
+            <test-suite type="Assembly" name="LocSuite.I2Migrator.Editor.Tests.dll" result="Failed" total="3" passed="2" failed="1">
+              <test-case fullname="LocSuite.I2Migrator.Editor.Tests.DemoTests.T2" result="Failed" />
+            </test-suite>
+          </test-run>
+          '@ | Set-Content -LiteralPath $failXml -Encoding UTF8
+
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $failXml -LogPath $passLog -UnityExitCode 0
+          if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: failing fixture was accepted" }
+
+          # Warning fixture: a compiler warning in the log must be rejected.
+          $warnLog = Join-Path $work 'warn.log'
+          "Assets/Foo.cs(10,5): warning CS0618: 'X' is obsolete" | Set-Content -LiteralPath $warnLog -Encoding UTF8
+          pwsh -NoProfile -File scripts/run-unity-tests.ps1 -EvaluateOnly `
+            -XmlPath $passXml -LogPath $warnLog -UnityExitCode 0
+          if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: warning fixture was accepted" }
+
+          Write-Host "Evaluator smoke test: PASS (clean accepted, failure + warning rejected)"
+          exit 0
+
+  release-rc-gate:
+    name: Static release-candidate gate (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # verify-release-rc.ps1 uses Windows-style paths (Join-Path with '\\'
+      # segments) and is intentionally run on windows-latest only.
+      # -AllowDirty skips the clean-git-status check, which is unreliable on
+      # hosted checkouts due to autocrlf normalization; all content checks
+      # still run.
+      - name: Verify release RC (static + clean-room rules)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty

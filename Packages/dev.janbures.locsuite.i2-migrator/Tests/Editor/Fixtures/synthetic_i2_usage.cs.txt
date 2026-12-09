@@ -1,0 +1,26 @@
+using System;
+using I2.Loc;
+using UnityEngine;
+
+namespace Synthetic.Sample
+{
+    public sealed class LocalizationProbe : MonoBehaviour
+    {
+        // LocalizationManager.GetTranslation("Commented/Out") must never be reported.
+        /* LocalizationManager.GetTranslation("BlockComment") must never be reported.
+           I2.Loc.Localize inside a block comment must never be reported either. */
+        private const string FakeCall = "LocalizationManager.GetTranslation(\"StringLiteral\")";
+        private const string VerbatimCall = @"ScriptLocalization.Menu.Play and I2.Loc.Localize";
+        private const char Quote = '"';
+
+        public void Run()
+        {
+            string title = LocalizationManager.GetTranslation("UI/Menu/Title");
+            string play = ScriptLocalization.Menu.Play;
+            var localize = gameObject.AddComponent<I2.Loc.Localize>();
+            LocalizedString term = "UI/Menu/Play";
+            term.SetTerm("UI/Menu/Play");
+            Debug.Log(title + play + localize + term + FakeCall + VerbatimCall + Quote);
+        }
+    }
+}
