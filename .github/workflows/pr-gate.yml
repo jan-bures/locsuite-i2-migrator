@@ -176,6 +176,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "Evaluator smoke test: warning fixture was accepted" }
 
           Write-Host "Evaluator smoke test: PASS (clean accepted, failure + warning rejected)"
+          exit 0
 
   release-rc-gate:
     name: Static release-candidate gate (windows-latest)
