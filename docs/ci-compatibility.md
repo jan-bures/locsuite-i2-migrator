@@ -67,7 +67,7 @@ and the run aborts if a Unity `using` directive appears.
 
 ### `.github/workflows/unity-compatibility.yml` — trusted matrix (currently manual `workflow_dispatch`)
 
-- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Native GameCI v4 Personal seat activation (`UNITY_EMAIL` + `UNITY_PASSWORD`) and `max-parallel: 1` seat serialization are wired; `workflow_dispatch`-only stays active until the Unity ID credentials are configured and `smoke-6.0` + `main-core` pass, at which point `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) can be re-enabled.
+- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Remains `workflow_dispatch`-only until a container-matched `UNITY_LICENSE` `.ulf` (generated from `.github/workflows/request-unity-alf.yml`) or Pro/Plus credentials are configured and `smoke-6.0` + `main-core` pass, at which point `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) can be re-enabled.
 - `permissions: contents: read`, `ubuntu-latest` only, `timeout-minutes: 90`,
   `fail-fast: false`, `max-parallel: 1` (serializes matrix lanes so concurrent jobs do not exhaust Personal seats), preview lanes `continue-on-error: true`.
 - **Trust boundary:** no `pull_request`/`pull_request_target` — fork code
@@ -111,10 +111,16 @@ floor and narrower than "everything".
   action cannot create check runs; results are consumed via uploaded
   artifacts instead.
 - License secrets (matching `game-ci/cli` `v0.1.77`):
-  1. `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus serial)
-  2. `UNITY_EMAIL` + `UNITY_PASSWORD` (Personal free seat via `Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` EXIT trap; requires a Unity ID password login with **2FA disabled** — a dedicated free CI account is recommended, avoiding Google/Apple SSO-only logins)
-  3. `UNITY_LICENSE` (Enterprise/Industry `.ulf` file; machine-bound Windows Personal `.ulf` files fail in Linux containers with `Code 400: Machine bindings don't match`).
+  1. `UNITY_LICENSE` (`.ulf` file generated from the Linux container's `.alf` via `.github/workflows/request-unity-alf.yml`, matching `unityci/editor`'s fixed `/etc/machine-id` without storing any Unity account password or disabling 2FA in GitHub Secrets; a local Windows `Unity_lic.ulf` fails in Linux containers with `Code 400: Machine bindings don't match`)
+  2. `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus serial)
+  3. `UNITY_EMAIL` + `UNITY_PASSWORD` (Personal free seat via `Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` EXIT trap; requires 2FA disabled on that account).
   A guard step fails fast with a sanitized message when none of the three is complete; values are never echoed.
+
+### `.github/workflows/request-unity-alf.yml` — secret-free Linux container `.alf` generator
+
+- Triggers: manual `workflow_dispatch` with `unity_version` (default `6000.0.85f2`). Zero secrets required (`permissions: contents: read`).
+- Runs `unity-editor -batchmode -nographics -quit -createManualActivationFile` inside the exact `unityci/editor:ubuntu-<version>-base-4.0.0` container so the exported `Unity_v*.alf` captures the container's `/etc/machine-id` / `Machine Id`.
+- Uploads `Unity_v*.alf` and `create-alf.log` (`retention-days: 1`) so Jan can convert it to a container-bound `Unity_lic.ulf` and save it as `UNITY_LICENSE` without storing any Unity password in CI.
 
 #### Per-lane flow (headless job)
 
@@ -129,8 +135,10 @@ floor and narrower than "everything".
    the GameCI/docker bind mount), writes its own `ProjectVersion.txt` with
    the matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
    is never modified.
-2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, `coverageEnabled: false` (since `com.unity.testtools.codecoverage` is not installed), relative
-   `projectPath: ci-project` / `artifactsPath: artifacts`.
+2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, relative
+   `projectPath: ci-project` / `artifactsPath: artifacts` (`coverageEnabled`
+   is left unset because `game-ci` CLI `v0.1.77` rejects `coverageEnabled: false`
+   as `--no-coverageEnabled`).
 3. CLI smoke: raw `docker run -v $CI_PROJECT_DIR:/project` of the same
    image executing `I2MigratorCli.RunFromCommandLine` (`--mode dry-run
    --report-dir smoke/Reports/CiSmoke`) against the synthetic clean-room
@@ -247,20 +255,21 @@ dispatch will confirm).
 - **`pr-gate.yml` (`PR Gate`) — PASSED** on PR #1 (`950b8ac`):
   - `Secret-free checks (ubuntu-latest)`: PyYAML syntax validation, 8-case matrix-plan preflight, PowerShell AST parse, **294/294** pure-C# NUnit tests on .NET 8, and synthetic evaluator smoke test (`clean` accepted, failed XML + compiler warning rejected).
   - `Static release-candidate gate (windows-latest)`: `verify-release-rc.ps1 -AllowDirty` **PASSED** (`10/10` checks).
-- **`unity-compatibility.yml` (`smoke-6.0`, run `48420988255`) — BLOCKED at Unity Personal license activation:**
+- **`unity-compatibility.yml` (`smoke-6.0`, run `48420988255`) — BLOCKED on Windows `.ulf` machine bindings:**
   - Standard `ubuntu-latest` matrix resolution, checkout, secret presence check, disk cleanup, disposable project build, `unityci/editor:ubuntu-6000.0.85f2-base-4.0.0` Docker pull, provenance logging (`actual-unity-version.txt`), and artifact upload all succeeded.
-  - `game-ci/unity-test-runner@v4` failed before project import with `[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)` (`Machine Id: D7nTUnjNAmtsUMcnoyrqkgIbYdM=`) when loading the Windows `Unity_lic.ulf` secret, matching open upstream `game-ci/unity-test-runner#336` and `game-ci/documentation#408` (manual Personal `.alf -> .ulf` web conversion was also removed).
-  - **Workflow & Personal seat diagnosis (fixed for next run):** `game-ci/cli` `v0.1.77` source confirms Personal seats on Linux GameCI v4 activate via `UNITY_EMAIL` + `UNITY_PASSWORD` (`Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` seat return, proven green in `game-ci/cli`'s weekly `licensing-capability-matrix.yml`), rather than machine-bound `.ulf` files. `unity-compatibility.yml` is updated to support `UNITY_EMAIL` + `UNITY_PASSWORD` (with `max-parallel: 1` seat serialization and `coverageEnabled: false`) and stays `workflow_dispatch` only until those secrets are configured and `smoke-6.0` + `main-core` pass.
+  - `game-ci/unity-test-runner@v4` failed before project import with `[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)` (`Machine Id: D7nTUnjNAmtsUMcnoyrqkgIbYdM=`) when loading the Windows `Unity_lic.ulf` secret.
+- **`unity-compatibility.yml` (`smoke-6.0`, run `48429248848`) — FAILED in GameCI CLI argument parsing:**
+  - Setting `coverageEnabled: false` on `game-ci/unity-test-runner@v4` caused `game-ci` CLI `v0.1.77` to pass `--no-coverageEnabled`, which exited `1` (`[WARN] Unknown argument: noCoverageEnabled`) before invoking Docker. Removed `coverageEnabled: false` and removed account credentials from CI in favor of `.github/workflows/request-unity-alf.yml` -> `UNITY_LICENSE`.
 
-### NOT yet verified — requires `UNITY_EMAIL` + `UNITY_PASSWORD` (or Pro/Plus serial) run
+### NOT yet verified — requires container `.ulf` (`UNITY_LICENSE`) run
 
-- `game-ci/unity-test-runner@v4` Personal activation + EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
+- `game-ci/unity-test-runner@v4` container `.ulf` activation + EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
 - Raw `docker run` license activation and headless CLI smoke step (`I2MigratorCli.RunFromCommandLine`) inside the GameCI container.
 - The opt-in `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import availability, PNG validity).
 
-### Jan's prerequisites (nothing here was executed against GitHub)
+### Jan's prerequisites
 
-- Set `UNITY_EMAIL` + `UNITY_PASSWORD` (Unity ID with 2FA disabled; dedicated free CI account recommended) **or** `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus) **or** Enterprise/Industry `UNITY_LICENSE`, and remove any Windows Personal `UNITY_LICENSE` `.ulf` so GameCI takes the clean `personal` route.
+- Run `.github/workflows/request-unity-alf.yml` (`workflow_dispatch`, no secrets needed), download the uploaded `Unity_v6000.0.85f2.alf` artifact, convert it to `.ulf`, and save the `.ulf` contents in repository secret `UNITY_LICENSE` (keeping Jan's Unity account 2FA enabled and password off GitHub Secrets).
 - Optional repository variables: `UNITY_6000_{1..5}_VERSION`,
   `UNITY_6000_7_VERSION`, `UNITY_7000_0_VERSION`,
   `UNITY_EDITOR_IMAGE`, `UNITY_EDITOR_IMAGE_ROLLING`.

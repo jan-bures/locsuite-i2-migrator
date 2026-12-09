@@ -9,16 +9,17 @@ name: Unity Compatibility
 # ONLY place Unity license secrets are used.
 #
 # Licensing support (matches game-ci/cli v0.1.77):
-#   1. Pro/Plus serial: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD
-#   2. Personal (free): UNITY_EMAIL + UNITY_PASSWORD (2FA disabled; activates
-#      via Unity.Licensing.Client --activate-all --include-personal and returns
-#      the seat on exit via --return-ulf; matrix runs max-parallel: 1)
-#   3. Enterprise/Industry offline .ulf: UNITY_LICENSE
+#   1. Container-matched .alf -> .ulf (UNITY_LICENSE): recommended when you do
+#      not want your Unity ID password or 2FA disabled in GitHub Secrets. Run
+#      `.github/workflows/request-unity-alf.yml` to obtain the container's
+#      Unity_v*.alf, convert it to Unity_lic.ulf, and store in UNITY_LICENSE.
+#   2. Pro/Plus serial: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD
+#   3. Personal (free) credentials: UNITY_EMAIL + UNITY_PASSWORD (2FA disabled;
+#      Unity.Licensing.Client --activate-all --include-personal; max-parallel: 1)
 #
-# Status note (09.12.2026): Native GameCI v4 Personal seat activation and
-# max-parallel: 1 seat serialization are wired. Keep workflow_dispatch-only
-# until UNITY_EMAIL + UNITY_PASSWORD are configured in repository secrets and
-# hosted smoke-6.0 + main-core pass, then re-enable push/schedule triggers.
+# Status note (09.12.2026): Keep workflow_dispatch-only until UNITY_LICENSE
+# (from container .alf) or Pro credentials are set and hosted smoke-6.0 +
+# main-core pass, then re-enable push/schedule triggers.
 #
 # Mode semantics (see docs/ci-compatibility.md):
 #   smoke-6.0           - single 6000.0 lane (6000.0.85f2). Default for
@@ -244,7 +245,6 @@ jobs:
           # its own unityci/editor:ubuntu-<version>-base-<rolling> image.
           customImage: ${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
           testMode: editmode
-          coverageEnabled: false
           artifactsPath: artifacts
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
