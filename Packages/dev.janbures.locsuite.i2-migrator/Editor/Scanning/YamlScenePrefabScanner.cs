@@ -428,15 +428,15 @@ namespace LocSuite.I2Migrator.Editor.Scanning
                     continue;
                 }
 
-                // A missing or default m_CallState is "RuntimeOnly" or "EditorAndRuntime" only when
-                // the source writes an explicit 2; anything else must not count as wired.
+                // UnityEngine.Events.UnityEventCallState values: Off = 0, EditorAndRuntime = 1,
+                // RuntimeOnly = 2. Only an explicit 1 (EditorAndRuntime) counts as wired.
                 int callState;
                 if (!int.TryParse(
                         GetScalar(call, "m_CallState"),
                         NumberStyles.Integer,
                         CultureInfo.InvariantCulture,
                         out callState) ||
-                    callState != 2)
+                    callState != 1)
                 {
                     continue;
                 }

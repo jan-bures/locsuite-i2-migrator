@@ -585,7 +585,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
         [Test]
         public void Scan_ListenerMatchesOnlyWhenMethodCallStateAndTargetAlign()
         {
-            PlannedComponentAction matching = ScanListener("set_text", "2", 600);
+            PlannedComponentAction matching = ScanListener("set_text", "1", 600);
             Assert.That(matching.HasExistingLocalizer, Is.True);
             Assert.That(matching.ExistingLocalizerType, Is.EqualTo(LocalizerComponentKind.LocalizeStringEvent));
             Assert.That(matching.ExistingLocalizerTable, Is.EqualTo("UI"));
@@ -593,9 +593,10 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(matching.ExistingListenerCount, Is.EqualTo(1));
             Assert.That(matching.ExistingListenerMatchesTarget, Is.True);
 
-            Assert.That(ScanListener("set_sprite", "2", 600).ExistingListenerMatchesTarget, Is.False);
-            Assert.That(ScanListener("set_text", "1", 600).ExistingListenerMatchesTarget, Is.False);
-            Assert.That(ScanListener("set_text", "2", 999).ExistingListenerMatchesTarget, Is.False);
+            Assert.That(ScanListener("set_sprite", "1", 600).ExistingListenerMatchesTarget, Is.False);
+            Assert.That(ScanListener("set_text", "2", 600).ExistingListenerMatchesTarget, Is.False);
+            Assert.That(ScanListener("set_text", "0", 600).ExistingListenerMatchesTarget, Is.False);
+            Assert.That(ScanListener("set_text", "1", 999).ExistingListenerMatchesTarget, Is.False);
             Assert.That(ScanListener("set_text", null, 600).ExistingListenerMatchesTarget, Is.False);
         }
 
@@ -652,7 +653,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 "      - m_Target: {fileID: 600}\n" +
                 "        m_MethodName: set_sprite\n" +
                 "        m_Mode: 6\n" +
-                "        m_CallState: 2\n";
+                "        m_CallState: 1\n";
 
             YamlSceneScanResult result = YamlScenePrefabScanner.Scan(yaml, "Assets/Sprite.prefab");
 
