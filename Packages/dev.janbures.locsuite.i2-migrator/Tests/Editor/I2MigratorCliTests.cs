@@ -311,7 +311,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
 
             int exitCode = I2MigratorCli.Run(BuildArgs(
                 "--output-dir", generatedPath,
-                "--report-dir", _reportDirectory), logs, errors);
+                "--report-dir", _reportDirectory), logs.Add, errors.Add);
 
             Assert.That(exitCode, Is.EqualTo(0), string.Join("\n", errors));
             Assert.That(errors, Is.Empty);
@@ -332,7 +332,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             int exitCode = I2MigratorCli.Run(BuildArgs(
                 "--mode", "execute",
                 "--output-dir", generatedPath,
-                "--report-dir", _reportDirectory), logs, errors);
+                "--report-dir", _reportDirectory), logs.Add, errors.Add);
 
             Assert.That(exitCode, Is.EqualTo(0), string.Join("\n", errors));
             Assert.That(errors, Is.Empty);
@@ -356,7 +356,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             List<string> logs = new List<string>();
             List<string> errors = new List<string>();
 
-            int exitCode = I2MigratorCli.Run(new[] { "Unity.exe", "--bogus" }, logs, errors);
+            int exitCode = I2MigratorCli.Run(new[] { "Unity.exe", "--bogus" }, logs.Add, errors.Add);
 
             Assert.That(exitCode, Is.EqualTo(1));
             Assert.That(errors.Count, Is.GreaterThan(0));
@@ -368,7 +368,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             List<string> logs = new List<string>();
             List<string> errors = new List<string>();
 
-            int exitCode = I2MigratorCli.Run(new[] { "--mode", "execute" }, logs, errors);
+            int exitCode = I2MigratorCli.Run(new[] { "--mode", "execute" }, logs.Add, errors.Add);
 
             Assert.That(exitCode, Is.EqualTo(1));
             Assert.That(errors.Count, Is.GreaterThan(0));
@@ -380,13 +380,13 @@ namespace LocSuite.I2Migrator.Editor.Tests
             List<string> logs = new List<string>();
             List<string> errors = new List<string>();
 
-            int withoutFlag = I2MigratorCli.Run(BuildArgs("--source", _reviewSourcePath), logs, errors);
+            int withoutFlag = I2MigratorCli.Run(BuildArgs("--source", _reviewSourcePath), logs.Add, errors.Add);
             Assert.That(withoutFlag, Is.EqualTo(0), string.Join("\n", errors));
 
             errors.Clear();
             int withFlag = I2MigratorCli.Run(BuildArgs(
                 "--source", _reviewSourcePath,
-                "--fail-on-review"), logs, errors);
+                "--fail-on-review"), logs.Add, errors.Add);
 
             Assert.That(withFlag, Is.EqualTo(2), string.Join("\n", errors));
             Assert.That(errors, Is.Empty);
