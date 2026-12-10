@@ -48,7 +48,7 @@ on:
           - full-6.0-to-6.7
           - full-with-previews
       include_screenshots:
-        description: 'Also run the experimental 6000.0 UI screenshot lane (xvfb, unverified on hosted runners)'
+        description: 'Also run the experimental Unity 6.7 LTS UI screenshot lane (xvfb)'
         required: false
         default: false
         type: boolean
@@ -383,14 +383,14 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  unity-6-0-ui-screenshots:
-    name: unity-6.0 UI screenshots (6000.0.85f2, experimental)
+  unity-ui-screenshots:
+    name: UI screenshots (6000.7.0f1, experimental)
     needs: [headless]
     # Separate, opt-in lane: NEVER blocks the headless matrix, never gates on
     # pixel diffs. Runs only for manual dispatches with include_screenshots and
     # waits for headless so it does not contend for a Personal seat.
-    # Graphical capture on Linux xvfb/Mesa is UNVERIFIED on hosted runners -
-    # see docs/ci-compatibility.md for exact limitations.
+    # Graphical capture on Linux xvfb/llvmpipe is experimental - see
+    # docs/ci-compatibility.md for limitations.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_screenshots == true }}
     # Informational opt-in lane: xvfb/license/capture failures must NEVER
     # fail the workflow - the run stays green and the artifacts are simply
@@ -400,7 +400,7 @@ jobs:
     timeout-minutes: 60
     env:
       CI_PROJECT_DIR: ${{ github.workspace }}/ci-project-shots
-      UNITY_VERSION: 6000.0.85f2
+      UNITY_VERSION: 6000.7.0f1
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -455,21 +455,30 @@ jobs:
             "$PROJECT/Assets/I2LocSuite/synthetic_i2_export.csv"
 
           # Temporary Editor-only capture script, created ONLY inside the
-          # disposable $RUNNER_TEMP project - never committed to the repo.
-          # It opens the real I2 Migrator window and attempts captures via
-          # ScreenCapture plus an X11 root-window grab (scrot/import) if the
-          # unityci image ships one. Output lands in $PROJECT/ci-screenshots.
+          # disposable $CI_PROJECT_DIR project - never committed to the repo.
+          # It opens the real I2 Migrator window, drives all four wizard steps,
+          # and captures EditorWindow pixels via ReadScreenPixel (plus an X11
+          # root-window fallback on step 0 if scrot/import is present).
           cat > "$PROJECT/Assets/Editor/LocSuiteCiScreenshot.cs" <<'CS'
           using System;
+          using System.Collections.Generic;
           using System.Diagnostics;
           using System.IO;
           using UnityEditor;
+          using UnityEditorInternal;
           using UnityEngine;
           using LocSuite.I2Migrator.Editor.UI;
 
           public static class LocSuiteCiScreenshot
           {
-              private static int _frames;
+              private const int ScreenWidth = 1440;
+              private const int ScreenHeight = 960;
+              private const int MinStageFrames = 15;
+              private const double MinStageSeconds = 1.5;
+
+              private static int _stage;
+              private static int _stageFrames;
+              private static double _stageStartTime;
               private static string _dir;
               private static I2MigratorWindow _window;
 
@@ -478,42 +487,136 @@ jobs:
                   _dir = Path.Combine(Directory.GetCurrentDirectory(), "ci-screenshots");
                   Directory.CreateDirectory(_dir);
 
-                  _window = EditorWindow.GetWindow<I2MigratorWindow>("LocSuite I2 Migrator");
-                  _window.minSize = new Vector2(1280f, 800f);
-                  _window.position = new Rect(40f, 40f, 1280f, 800f);
+                  _window = EditorWindow.GetWindow<I2MigratorWindow>(true, "LocSuite I2 Migrator", true);
+                  _window.minSize = new Vector2(1180f, 760f);
+                  _window.position = new Rect(40f, 40f, 1280f, 840f);
                   _window.Show();
+                  _window.Focus();
 
-                  // Drive captures from EditorApplication.update so the main
-                  // thread/repaint loop keeps running (no Thread.Sleep).
+                  bool added = _window.AddSourcePathForTests("Assets/I2LocSuite/synthetic_i2_export.csv");
+                  UnityEngine.Debug.Log("[LocSuiteCiScreenshot] Window opened. Source added=" + added + " pos=" + _window.position);
+
+                  _stage = 0;
+                  _stageFrames = 0;
+                  _stageStartTime = EditorApplication.timeSinceStartup;
                   EditorApplication.update += Tick;
               }
 
               private static void Tick()
               {
-                  _frames++;
-                  if (_frames == 20)
+                  try
                   {
-                      // Let the window finish layout/repaint, then capture.
-                      ScreenCapture.CaptureScreenshot(Path.Combine(_dir, "i2-migrator-unity.png"));
-                      CaptureX11();
-                  }
-                  else if (_frames > 20)
-                  {
-                      _window.Repaint();
-                  }
+                      if (_window == null)
+                      {
+                          UnityEngine.Debug.LogError("[LocSuiteCiScreenshot] Target EditorWindow became null.");
+                          Finish(1);
+                          return;
+                      }
 
-                  if (_frames < 30) { return; }
-                  EditorApplication.update -= Tick;
-                  EditorApplication.Exit(0);
+                      _window.Repaint();
+                      _stageFrames++;
+                      if (_stageFrames < MinStageFrames || (EditorApplication.timeSinceStartup - _stageStartTime) < MinStageSeconds)
+                      {
+                          return;
+                      }
+
+                      switch (_stage)
+                      {
+                          case 0:
+                              CaptureWindowToPng(Path.Combine(_dir, "01-source.png"), "source");
+                              CaptureX11(Path.Combine(_dir, "01-source-x11.png"));
+                              _window.RunDryRunPreview();
+                              _window.SetStepForTests(1);
+                              AdvanceStage(1);
+                              break;
+                          case 1:
+                              CaptureWindowToPng(Path.Combine(_dir, "02-preview.png"), "preview");
+                              _window.SetStepForTests(2);
+                              AdvanceStage(2);
+                              break;
+                          case 2:
+                              CaptureWindowToPng(Path.Combine(_dir, "03-migrate.png"), "migrate");
+                              _window.ApplyReviewedPlan();
+                              AdvanceStage(3);
+                              break;
+                          case 3:
+                              CaptureWindowToPng(Path.Combine(_dir, "04-report.png"), "report");
+                              Finish(0);
+                              break;
+                          default:
+                              Finish(0);
+                              break;
+                      }
+                  }
+                  catch (Exception ex)
+                  {
+                      UnityEngine.Debug.LogError("[LocSuiteCiScreenshot] Exception during capture: " + ex);
+                      Finish(1);
+                  }
               }
 
-              private static void CaptureX11()
+              private static void AdvanceStage(int nextStage)
+              {
+                  _stage = nextStage;
+                  _stageFrames = 0;
+                  _stageStartTime = EditorApplication.timeSinceStartup;
+                  _window.Repaint();
+              }
+
+              private static void Finish(int exitCode)
+              {
+                  EditorApplication.update -= Tick;
+                  EditorApplication.Exit(exitCode);
+              }
+
+              private static void CaptureWindowToPng(string outPath, string stageName)
+              {
+                  Rect pos = _window.position;
+                  int x = Mathf.Clamp(Mathf.RoundToInt(pos.x), 0, ScreenWidth - 1);
+                  int y = Mathf.Clamp(Mathf.RoundToInt(pos.y), 0, ScreenHeight - 1);
+                  int width = Mathf.Clamp(Mathf.RoundToInt(pos.width), 1, ScreenWidth - x);
+                  int height = Mathf.Clamp(Mathf.RoundToInt(pos.height), 1, ScreenHeight - y);
+
+                  Color[] pixels = InternalEditorUtility.ReadScreenPixel(new Vector2(x, y), width, height);
+                  if (pixels == null || pixels.Length != width * height)
+                  {
+                      UnityEngine.Debug.LogError("[LocSuiteCiScreenshot] ReadScreenPixel returned unexpected length for stage=" + stageName);
+                      return;
+                  }
+
+                  int nonBlack = 0;
+                  HashSet<int> uniqueColors = new HashSet<int>();
+                  for (int i = 0; i < pixels.Length; i++)
+                  {
+                      Color c = pixels[i];
+                      if (c.r > 0.01f || c.g > 0.01f || c.b > 0.01f)
+                      {
+                          nonBlack++;
+                      }
+                      int q = ((int)(Mathf.Clamp01(c.r) * 31f) << 10)
+                            | ((int)(Mathf.Clamp01(c.g) * 31f) << 5)
+                            | (int)(Mathf.Clamp01(c.b) * 31f);
+                      uniqueColors.Add(q);
+                  }
+
+                  Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                  tex.SetPixels(pixels);
+                  tex.Apply(false, false);
+                  byte[] png = ImageConversion.EncodeToPNG(tex);
+                  UnityEngine.Object.DestroyImmediate(tex);
+                  File.WriteAllBytes(outPath, png);
+
+                  UnityEngine.Debug.Log(string.Format(
+                      "[LocSuiteCiScreenshot] stage={0} rect=({1},{2},{3},{4}) bytes={5} nonBlack={6}/{7} uniqueColors={8}",
+                      stageName, x, y, width, height, png.Length, nonBlack, pixels.Length, uniqueColors.Count));
+              }
+
+              private static void CaptureX11(string outPath)
               {
                   foreach (string tool in new[] { "scrot", "import" })
                   {
                       try
                       {
-                          string outPath = Path.Combine(_dir, "i2-migrator-x11.png");
                           ProcessStartInfo psi = tool == "scrot"
                               ? new ProcessStartInfo(tool, "-o \"" + outPath + "\"")
                               : new ProcessStartInfo(tool, "-window root \"" + outPath + "\"");
@@ -522,7 +625,11 @@ jobs:
                           {
                               p.WaitForExit(10000);
                           }
-                          if (File.Exists(outPath) && new FileInfo(outPath).Length > 0) break;
+                          if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
+                          {
+                              UnityEngine.Debug.Log("[LocSuiteCiScreenshot] X11 capture saved via " + tool + " (" + new FileInfo(outPath).Length + " bytes)");
+                              break;
+                          }
                       }
                       catch { /* tool not present in image - expected on some tags */ }
                   }
@@ -542,8 +649,8 @@ jobs:
         run: |
           set -euo pipefail
           # No `matrix` context exists in this job - pin the verified
-          # 6000.0.85f2 image tag directly.
-          IMAGE="unityci/editor:ubuntu-6000.0.85f2-base-${{ vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0' }}"
+          # 6000.7.0f1 image tag directly.
+          IMAGE="unityci/editor:ubuntu-6000.7.0f1-base-${{ vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0' }}"
           # Same license handling as the headless CLI smoke: .ulf file for
           # personal licenses; -serial activation + EXIT-trap seat return
           # for Pro. Secret values are never echoed.
@@ -552,6 +659,9 @@ jobs:
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
               set -e
+              echo "--- X11 / Mesa diagnostics ---"
+              which xvfb-run glxinfo scrot import xwd || true
+              ls -la /usr/lib/x86_64-linux-gnu/dri/ || true
               if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
                 # Trap BEFORE activation (best-effort, || true) so even a
                 # mid-activation failure attempts the seat return.
@@ -581,9 +691,12 @@ jobs:
                 mkdir -p /root/.local/share/unity3d/Unity
                 printf "%s" "$UNITY_LICENSE" > /root/.local/share/unity3d/Unity/Unity_lic.ulf
               fi
-              xvfb-run -a -s "-screen 0 1280x800x24" \
+              export LIBGL_ALWAYS_SOFTWARE=1
+              export GALLIUM_DRIVER=llvmpipe
+              timeout 600 xvfb-run -a -s "-screen 0 1440x960x24 +extension GLX +render -noreset" \
                 unity-editor \
                 -projectPath /project \
+                -force-glcore \
                 -executeMethod LocSuiteCiScreenshot.Capture \
                 -logFile /project/ci-screenshot.log'
           ls -la "$CI_PROJECT_DIR/ci-screenshots" || true
@@ -592,7 +705,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: unity-6000.0.85f2-ui-screenshots
+          name: unity-6000.7.0f1-ui-screenshots
           path: |
             ci-project-shots/ci-screenshots/
             ci-project-shots/ci-screenshot.log
