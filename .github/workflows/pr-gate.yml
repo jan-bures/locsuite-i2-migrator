@@ -65,12 +65,12 @@ jobs:
 
           fail=0
           run_plan() {
-            local mode="$1" v1="$2" v2="$3" v3="$4" v4="$5" v5="$6" v7="$7" v0="$8"
+            local mode="$1" v1="$2" v2="$3" v3="$4" v4="$5" v5="$6" v6="$7" v8="$8" v0="$9"
             local out payload
             out="$(mktemp)"
             if ! env EVENT_NAME=workflow_dispatch INPUT_MODE="$mode" \
-                 V6001="$v1" V6002="$v2" V6003="$v3" V6004="$v4" V6005="$v5" \
-                 V6007="$v7" V7000="$v0" GITHUB_OUTPUT="$out" \
+                 V6001="$v1" V6002="$v2" V6003="$v3" V6004="$v4" V6005="$v5" V6006="$v6" \
+                 V6008="$v8" V7000="$v0" GITHUB_OUTPUT="$out" \
                  bash /tmp/locsuite-plan.sh > "/tmp/locsuite-plan-$mode.log" 2>&1; then
               echo "FAIL: plan script exited non-zero for mode=$mode"
               cat "/tmp/locsuite-plan-$mode.log"
@@ -97,9 +97,9 @@ jobs:
             rm -f "$out"
           }
 
-          for mode in smoke-6.0 main-core full-6.0-to-6.6 full-with-previews; do
-            run_plan "$mode" "" "" "" "" "" "" ""
-            run_plan "$mode" "6000.1.2f1" "6000.2.0f1" "6000.3.9f1" "6000.4.0f1" "6000.5.0f1" "6000.7.0a1" "7000.0.0a1"
+          for mode in smoke-6.0 main-core full-6.0-to-6.7 full-with-previews; do
+            run_plan "$mode" "" "" "" "" "" "" "" ""
+            run_plan "$mode" "6000.1.2f1" "6000.2.0f1" "6000.3.9f1" "6000.4.0f1" "6000.5.0f1" "6000.6.8f1" "6000.8.0a1" "7000.0.0a1"
           done
           if [ "$fail" -ne 0 ]; then exit 1; fi
           echo "Matrix plan preflight: PASS (8 runs, all single-line JSON with include[])"
