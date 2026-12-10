@@ -19,29 +19,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
         private static readonly TimeSpan CustomRegexTimeout = TimeSpan.FromMilliseconds(250);
 
-        private static readonly Dictionary<string, string> CommonLanguageNames =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                { "English", "en" },
-                { "Czech", "cs" },
-                { "German", "de" },
-                { "French", "fr" },
-                { "Spanish", "es" },
-                { "Italian", "it" },
-                { "Portuguese", "pt" },
-                { "Portuguese (Brazil)", "pt-BR" },
-                { "Japanese", "ja" },
-                { "Korean", "ko" },
-                { "Chinese (Simplified)", "zh-CN" },
-                { "Chinese (Traditional)", "zh-TW" },
-                { "Russian", "ru" },
-                { "Polish", "pl" },
-                { "Dutch", "nl" },
-                { "Turkish", "tr" },
-                { "Arabic", "ar" },
-                { "Ukrainian", "uk" }
-            };
-
         /// <summary>
         /// Splits one I2 term key into a Unity table name and entry key using the configured
         /// strategy. When a custom regex cannot be used, the method falls back to
@@ -459,12 +436,82 @@ namespace LocSuite.I2Migrator.Editor.Execution
 
             string name = (language.Name ?? string.Empty).Trim();
             string mapped;
-            if (name.Length > 0 && CommonLanguageNames.TryGetValue(name, out mapped))
+            if (name.Length > 0 && TryLookupCommonLanguageName(name, out mapped))
             {
                 return ApplyOverride(mapped, options);
             }
 
             return string.Empty;
+        }
+
+        private static bool TryLookupCommonLanguageName(string name, out string code)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                code = null;
+                return false;
+            }
+
+            switch (name.ToLowerInvariant())
+            {
+                case "english":
+                    code = "en";
+                    return true;
+                case "czech":
+                    code = "cs";
+                    return true;
+                case "german":
+                    code = "de";
+                    return true;
+                case "french":
+                    code = "fr";
+                    return true;
+                case "spanish":
+                    code = "es";
+                    return true;
+                case "italian":
+                    code = "it";
+                    return true;
+                case "portuguese":
+                    code = "pt";
+                    return true;
+                case "portuguese (brazil)":
+                    code = "pt-BR";
+                    return true;
+                case "japanese":
+                    code = "ja";
+                    return true;
+                case "korean":
+                    code = "ko";
+                    return true;
+                case "chinese (simplified)":
+                    code = "zh-CN";
+                    return true;
+                case "chinese (traditional)":
+                    code = "zh-TW";
+                    return true;
+                case "russian":
+                    code = "ru";
+                    return true;
+                case "polish":
+                    code = "pl";
+                    return true;
+                case "dutch":
+                    code = "nl";
+                    return true;
+                case "turkish":
+                    code = "tr";
+                    return true;
+                case "arabic":
+                    code = "ar";
+                    return true;
+                case "ukrainian":
+                    code = "uk";
+                    return true;
+                default:
+                    code = null;
+                    return false;
+            }
         }
 
         private static string ApplyOverride(string code, MigrationOptions options)

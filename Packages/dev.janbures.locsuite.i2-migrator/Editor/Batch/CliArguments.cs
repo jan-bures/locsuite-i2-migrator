@@ -11,63 +11,6 @@ namespace LocSuite.I2Migrator.Editor.Batch
     /// </summary>
     public sealed class CliArguments
     {
-        private static readonly HashSet<string> ValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "--source",
-            "--mode",
-            "--output-dir",
-            "--report-dir",
-            "--split",
-            "--default-table",
-            "--custom-regex",
-            "--locale-map",
-            "--asset-root",
-            "--explicit-asset",
-            "--explicit-script"
-        };
-
-        private static readonly HashSet<string> BooleanFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "--smart-strings",
-            "--no-smart-strings",
-            "--preserve-existing",
-            "--overwrite-existing",
-            "--remove-i2-components",
-            "--include-disabled-languages",
-            "--scan-scenes",
-            "--no-scan-scenes",
-            "--scan-scripts",
-            "--no-scan-scripts",
-            "--fail-on-review"
-        };
-
-        private static readonly HashSet<string> UnityValueFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "-projectpath",
-            "-executemethod",
-            "-logfile",
-            "-stacktracelogtype",
-            "-testresults",
-            "-testfilter",
-            "-testplatform",
-            "-buildtarget",
-            "-username",
-            "-password",
-            "-serial",
-            "-licensingipc",
-            "-hubipc",
-            "-cloudenvironment",
-            "-accesstoken",
-            "-hubsessionid",
-            "-parenthwnd",
-            "-overridemonosearchpath",
-            "-job-worker-count",
-            "-cacheserveripaddress",
-            "-gc-max-time-slice",
-            "-profiler-log-file",
-            "-releasecode"
-        };
-
         private CliArguments()
         {
             Sources = new List<string>();
@@ -144,7 +87,7 @@ namespace LocSuite.I2Migrator.Editor.Batch
 
                 if (token.StartsWith("--", StringComparison.Ordinal))
                 {
-                    if (BooleanFlags.Contains(token))
+                    if (IsBooleanFlag(token))
                     {
                         ApplyBooleanFlag(
                             token,
@@ -158,7 +101,7 @@ namespace LocSuite.I2Migrator.Editor.Batch
                         continue;
                     }
 
-                    if (!ValueFlags.Contains(token))
+                    if (!IsValueFlag(token))
                     {
                         error = "Unknown argument '" + token + "'.";
                         return false;
@@ -190,7 +133,7 @@ namespace LocSuite.I2Migrator.Editor.Batch
                     }
 
                     // Unity single-dash switch (for example -batchmode or -quit).
-                    if (UnityValueFlags.Contains(token) &&
+                    if (IsUnityValueFlag(token) &&
                         index + 1 < args.Count &&
                         !IsFlagToken(args[index + 1]))
                     {
@@ -397,6 +340,96 @@ namespace LocSuite.I2Migrator.Editor.Batch
                     return true;
                 default:
                     error = "Unknown argument '" + flag + "'.";
+                    return false;
+            }
+        }
+
+        private static bool IsValueFlag(string token)
+        {
+            if (string.IsNullOrEmpty(token))
+            {
+                return false;
+            }
+
+            switch (token.ToLowerInvariant())
+            {
+                case "--source":
+                case "--mode":
+                case "--output-dir":
+                case "--report-dir":
+                case "--split":
+                case "--default-table":
+                case "--custom-regex":
+                case "--locale-map":
+                case "--asset-root":
+                case "--explicit-asset":
+                case "--explicit-script":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsBooleanFlag(string token)
+        {
+            if (string.IsNullOrEmpty(token))
+            {
+                return false;
+            }
+
+            switch (token.ToLowerInvariant())
+            {
+                case "--smart-strings":
+                case "--no-smart-strings":
+                case "--preserve-existing":
+                case "--overwrite-existing":
+                case "--remove-i2-components":
+                case "--include-disabled-languages":
+                case "--scan-scenes":
+                case "--no-scan-scenes":
+                case "--scan-scripts":
+                case "--no-scan-scripts":
+                case "--fail-on-review":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsUnityValueFlag(string token)
+        {
+            if (string.IsNullOrEmpty(token))
+            {
+                return false;
+            }
+
+            switch (token.ToLowerInvariant())
+            {
+                case "-projectpath":
+                case "-executemethod":
+                case "-logfile":
+                case "-stacktracelogtype":
+                case "-testresults":
+                case "-testfilter":
+                case "-testplatform":
+                case "-buildtarget":
+                case "-username":
+                case "-password":
+                case "-serial":
+                case "-licensingipc":
+                case "-hubipc":
+                case "-cloudenvironment":
+                case "-accesstoken":
+                case "-hubsessionid":
+                case "-parenthwnd":
+                case "-overridemonosearchpath":
+                case "-job-worker-count":
+                case "-cacheserveripaddress":
+                case "-gc-max-time-slice":
+                case "-profiler-log-file":
+                case "-releasecode":
+                    return true;
+                default:
                     return false;
             }
         }
