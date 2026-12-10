@@ -155,7 +155,7 @@ jobs:
       UNITY_VERSION: ${{ matrix.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify Unity license secrets are configured
         shell: bash
@@ -374,7 +374,7 @@ jobs:
 
       - name: Upload results and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unity-${{ matrix.version }}-results
           path: |
@@ -405,7 +405,7 @@ jobs:
       UNITY_VERSION: 6000.0.85f2
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify Unity license secrets are configured
         shell: bash
@@ -592,7 +592,7 @@ jobs:
 
       - name: Upload screenshots and log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unity-6000.0.85f2-ui-screenshots
           path: |

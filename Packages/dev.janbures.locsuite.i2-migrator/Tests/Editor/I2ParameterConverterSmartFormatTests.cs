@@ -2,13 +2,15 @@ using System;
 using System.Globalization;
 using LocSuite.I2Migrator.Editor.Parsing;
 using NUnit.Framework;
-#if UNITY_6000_7_OR_NEWER
-using Unity.SmartStrings;
-using Unity.SmartStrings.Core.Formatting;
-#else
+// LocSuite I2 Migrator targets com.unity.localization StringTableCollection assets,
+// whose Smart String syntax ({{ brace escaping + ReflectionSource) is implemented by
+// UnityEngine.Localization.SmartFormat. com.unity.localization 2.0 on Unity 6.7 LTS
+// marks these types [Obsolete] in favor of Unity's separate built-in Unity.SmartStrings
+// module (which drops {{ escaping and ReflectionSource), while still using them for
+// package StringTableCollection entries.
+#pragma warning disable CS0618
 using UnityEngine.Localization.SmartFormat;
 using UnityEngine.Localization.SmartFormat.Core.Formatting;
-#endif
 
 namespace LocSuite.I2Migrator.Editor.Tests
 {
@@ -344,3 +346,4 @@ namespace LocSuite.I2Migrator.Editor.Tests
         }
     }
 }
+#pragma warning restore CS0618
