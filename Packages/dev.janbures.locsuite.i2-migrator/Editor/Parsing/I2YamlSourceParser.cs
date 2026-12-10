@@ -2030,10 +2030,8 @@ namespace LocSuite.I2Migrator.Editor.Parsing
 
                 // Non-throwing UTF-8 decoding: invalid bytes become U+FFFD instead of turning
                 // neighbouring multibyte characters into Latin-1 mojibake.
-                builder.Append(RelaxedUtf8.GetString(data));
+                builder.Append(new UTF8Encoding(false, false).GetString(data));
             }
-
-            private static readonly UTF8Encoding RelaxedUtf8 = new UTF8Encoding(false, false);
 
             private static bool TryParseHex(string text, out long value)
             {

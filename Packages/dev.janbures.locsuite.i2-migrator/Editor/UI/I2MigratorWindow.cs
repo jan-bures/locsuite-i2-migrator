@@ -48,15 +48,26 @@ namespace LocSuite.I2Migrator.Editor.UI
             "report-step-panel"
         };
 
-        private static readonly HashSet<string> SupportedSourceExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static bool IsSupportedSourceExtension(string extension)
         {
-            ".asset",
-            ".prefab",
-            ".unity",
-            ".csv",
-            ".tsv",
-            ".txt"
-        };
+            if (string.IsNullOrEmpty(extension))
+            {
+                return false;
+            }
+
+            switch (extension.ToLowerInvariant())
+            {
+                case ".asset":
+                case ".prefab":
+                case ".unity":
+                case ".csv":
+                case ".tsv":
+                case ".txt":
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         private readonly List<string> _sourcePaths = new List<string>();
         private readonly List<LocaleOverrideEntry> _localeOverrides = new List<LocaleOverrideEntry>();
@@ -1198,7 +1209,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
 
             string extension = Path.GetExtension(fullPath);
-            if (!SupportedSourceExtensions.Contains(extension))
+            if (!IsSupportedSourceExtension(extension))
             {
                 errorMessage = "Unsupported I2 source type '" + extension + "'. Use .asset, .prefab, .unity, .csv, .tsv, or .txt.";
                 return false;
@@ -1601,7 +1612,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             }
 
             string extension = Path.GetExtension(assetPath);
-            if (!SupportedSourceExtensions.Contains(extension))
+            if (!IsSupportedSourceExtension(extension))
             {
                 _sourceInputError = "Unsupported project asset type '" + extension + "'. Use .asset, .prefab, .unity, .csv, .tsv, or .txt.";
                 RefreshWorkflowState();

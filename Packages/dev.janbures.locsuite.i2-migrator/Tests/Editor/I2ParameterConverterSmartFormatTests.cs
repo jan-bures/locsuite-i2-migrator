@@ -2,8 +2,13 @@ using System;
 using System.Globalization;
 using LocSuite.I2Migrator.Editor.Parsing;
 using NUnit.Framework;
+#if UNITY_6000_7_OR_NEWER
+using Unity.SmartStrings;
+using Unity.SmartStrings.Core.Formatting;
+#else
 using UnityEngine.Localization.SmartFormat;
 using UnityEngine.Localization.SmartFormat.Core.Formatting;
+#endif
 
 namespace LocSuite.I2Migrator.Editor.Tests
 {

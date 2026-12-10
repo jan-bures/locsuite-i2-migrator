@@ -20,8 +20,6 @@ namespace LocSuite.I2Migrator.Editor.Execution
         /// <summary>File name of the Markdown report.</summary>
         public const string MarkdownReportFileName = "migration-report.md";
 
-        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
-
         /// <summary>
         /// Renders the plan as RFC 8259 JSON. When <paramref name="generatedUtc"/> is
         /// <c>null</c>, no timestamp is written so consecutive dry runs stay byte-identical.
@@ -436,8 +434,9 @@ namespace LocSuite.I2Migrator.Editor.Execution
                 hadExistingJson = File.Exists(jsonPath);
                 backupJsonBytes = hadExistingJson ? File.ReadAllBytes(jsonPath) : null;
 
-                File.WriteAllText(tempJsonPath, jsonContent, Utf8NoBom);
-                File.WriteAllText(tempMarkdownPath, markdownContent, Utf8NoBom);
+                UTF8Encoding utf8NoBom = new UTF8Encoding(false);
+                File.WriteAllText(tempJsonPath, jsonContent, utf8NoBom);
+                File.WriteAllText(tempMarkdownPath, markdownContent, utf8NoBom);
 
                 if (hadExistingJson)
                 {
