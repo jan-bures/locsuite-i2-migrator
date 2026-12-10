@@ -15,6 +15,7 @@ namespace LocSuite.I2Migrator.Editor.UI
         private readonly Func<string> _browse;
         private readonly PathPickerNormalizeDelegate _normalizePickedPath;
         private readonly Action _afterValueAssigned;
+        private readonly Action<string> _onValidPickedPath;
 
         public PathPickerRow(
             string rowName,
@@ -26,7 +27,8 @@ namespace LocSuite.I2Migrator.Editor.UI
             string errorLabelName,
             Func<string> browse,
             PathPickerNormalizeDelegate normalizePickedPath,
-            Action afterValueAssigned)
+            Action afterValueAssigned,
+            Action<string> onValidPickedPath = null)
         {
             if (string.IsNullOrEmpty(rowName))
             {
@@ -37,6 +39,7 @@ namespace LocSuite.I2Migrator.Editor.UI
             _browse = browse ?? throw new ArgumentNullException(nameof(browse));
             _normalizePickedPath = normalizePickedPath ?? throw new ArgumentNullException(nameof(normalizePickedPath));
             _afterValueAssigned = afterValueAssigned;
+            _onValidPickedPath = onValidPickedPath;
 
             AddToClassList("locsuite-path-group");
             style.flexShrink = 1f;
@@ -121,6 +124,12 @@ namespace LocSuite.I2Migrator.Editor.UI
             {
                 SetError(error);
                 _afterValueAssigned?.Invoke();
+                return;
+            }
+
+            if (_onValidPickedPath != null)
+            {
+                _onValidPickedPath(normalized);
                 return;
             }
 
