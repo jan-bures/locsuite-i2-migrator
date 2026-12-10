@@ -662,6 +662,12 @@ jobs:
               echo "--- X11 / Mesa diagnostics ---"
               which xvfb-run glxinfo scrot import xwd || true
               ls -la /usr/lib/x86_64-linux-gnu/dri/ || true
+              echo "--- Installing CJK fallback fonts for Linux Editor UI ---"
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y --no-install-recommends fonts-noto-cjk fontconfig >/dev/null
+              fc-cache -f
+              fc-list :lang=ja | head -n 5 || true
               if [ -n "${UNITY_SERIAL:-}" ] && [ -n "${UNITY_EMAIL:-}" ] && [ -n "${UNITY_PASSWORD:-}" ]; then
                 # Trap BEFORE activation (best-effort, || true) so even a
                 # mid-activation failure attempts the seat return.
