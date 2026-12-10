@@ -55,6 +55,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 concurrency:
   group: unity-compat-${{ github.workflow }}-${{ github.ref }}
@@ -194,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           PROJECT="$CI_PROJECT_DIR"
-          mkdir -p "$PROJECT/Assets/I2LocSuite" "$PROJECT/Packages" "$PROJECT/ProjectSettings"
+          mkdir -p "$PROJECT/Assets/I2LocSuite" "$PROJECT/Packages" "$PROJECT/ProjectSettings" "$CI_ARTIFACTS_DIR"
 
           # Copy the (currently minimal) TestProject assets; the repo's
           # TestProject/ProjectSettings/ProjectVersion.txt is never touched -
@@ -246,6 +247,7 @@ jobs:
           customImage: ${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}
           testMode: editmode
           artifactsPath: artifacts
+          checkName: EditMode Tests (${{ matrix.version }})
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
         shell: bash
@@ -352,6 +354,7 @@ jobs:
           IMAGE="${{ needs.plan.outputs.mode == 'smoke-6.0' && vars.UNITY_EDITOR_IMAGE || format('unityci/editor:ubuntu-{0}-base-{1}', matrix.version, vars.UNITY_EDITOR_IMAGE_ROLLING || '4.0.0') }}"
           OUT="$CI_ARTIFACTS_DIR/actual-unity-version.txt"
           mkdir -p "$CI_ARTIFACTS_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$CI_ARTIFACTS_DIR" 2>/dev/null || true
           LOG="$CI_ARTIFACTS_DIR/editmode.log"
           ENGINE_LINE=""
           if [ -f "$LOG" ]; then
