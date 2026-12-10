@@ -1,7 +1,7 @@
 name: Unity Compatibility
 
-# Trusted compatibility matrix for LocSuite I2 Migrator (currently manual
-# workflow_dispatch until secrets + hosted verification are complete).
+# Trusted compatibility matrix for LocSuite I2 Migrator (runs on push to main,
+# weekly schedule, and manual workflow_dispatch).
 #
 # Trust boundary: this workflow NEVER runs on pull_request or
 # pull_request_target. It runs on standard GitHub-hosted ubuntu-latest runners
@@ -9,33 +9,32 @@ name: Unity Compatibility
 # ONLY place Unity license secrets are used.
 #
 # Licensing support (matches game-ci/cli v0.1.77):
-#   1. Container-matched .alf -> .ulf (UNITY_LICENSE): recommended when you do
-#      not want your Unity ID password or 2FA disabled in GitHub Secrets. Run
-#      `.github/workflows/request-unity-alf.yml` to obtain the container's
-#      Unity_v*.alf, convert it to Unity_lic.ulf, and store in UNITY_LICENSE.
+#   1. Personal (free) credentials (active): UNITY_EMAIL + UNITY_PASSWORD on a
+#      dedicated zero-privilege CI account with 2FA disabled
+#      (Unity.Licensing.Client --activate-all --include-personal; max-parallel: 1).
 #   2. Pro/Plus serial: UNITY_SERIAL + UNITY_EMAIL + UNITY_PASSWORD
-#   3. Personal (free) credentials: UNITY_EMAIL + UNITY_PASSWORD (2FA disabled;
-#      Unity.Licensing.Client --activate-all --include-personal; max-parallel: 1)
-#
-# Status note (09.12.2026): Keep workflow_dispatch-only until UNITY_LICENSE
-# (from container .alf) or Pro credentials are set and hosted smoke-6.0 +
-# main-core pass, then re-enable push/schedule triggers.
+#   3. Offline .ulf (UNITY_LICENSE): Enterprise/Industry only (Unity
+#      discontinued manual .alf -> .ulf generation for Personal seats).
 #
 # Mode semantics (see docs/ci-compatibility.md):
 #   smoke-6.0           - single 6000.0 lane (6000.0.85f2). Default for
-#                         workflow_dispatch; use this first.
+#                         workflow_dispatch.
 #   main-core           - 6000.0.85f2 + 6000.3.11f1 + 6000.7.0f1 (6.0 LTS floor
-#                         + 6.3 LTS + 6.7 LTS; intended push to main core matrix
-#                         once automatic triggers resume).
+#                         + 6.3 LTS + 6.7 LTS; automatic push to main matrix).
 #   full-6.0-to-6.7     - main-core plus any 6000.1-6000.6 patch versions
 #                         configured via repo vars UNITY_6000_{1..6}_VERSION
-#                         (intended weekly schedule matrix).
+#                         (automatic weekly schedule matrix).
 #   full-with-previews  - full-6.0-to-6.7 plus optional preview lanes from
 #                         vars UNITY_6000_8_VERSION / UNITY_7000_0_VERSION.
 #                         Preview lanes are strictly non-blocking and are
 #                         NEVER labeled "supported".
 
 on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       mode:
@@ -148,7 +147,7 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      # Visible (non-dot) dir: actions/upload-artifact@v4 silently excludes
+      # Visible (non-dot) dir: actions/upload-artifact@v7 silently excludes
       # hidden paths, so artifacts must live under ci-project/.
       CI_PROJECT_DIR: ${{ github.workspace }}/ci-project
       CI_ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
@@ -270,7 +269,6 @@ jobs:
           # are activated via -serial/-username/-password and a seat-return
           # EXIT trap is installed BEFORE activation (best-effort, || true -
           # see docs/ci-compatibility.md). Secret values are never echoed.
-          # UNVERIFIED on hosted runners - see docs/ci-compatibility.md.
           docker run --rm --shm-size=1025m \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \

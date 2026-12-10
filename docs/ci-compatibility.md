@@ -1,9 +1,9 @@
 # CI Compatibility Workflows
 
 How LocSuite I2 Migrator is verified on GitHub Actions, what runs where,
-and what is verified locally vs. still pending first hosted runs.
+and what is verified locally and on hosted runners.
 
-Last updated: 09.12.2026
+Last updated: 10.12.2026
 
 ## 1. Harness audit summary
 
@@ -65,11 +65,13 @@ and the run aborts if a Unity `using` directive appears.
   unreliable on hosted checkouts); all content/clean-room checks still run.
   The script is Windows-path-bound by design and is not modified for Linux.
 
-### `.github/workflows/unity-compatibility.yml` — trusted matrix (currently manual `workflow_dispatch`)
+### `.github/workflows/unity-compatibility.yml` — trusted matrix (push to main, weekly schedule, and manual `workflow_dispatch`)
 
-- Triggers: `workflow_dispatch` only with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.6`, `full-with-previews`) and `include_screenshots` boolean (default **false**). Remains `workflow_dispatch`-only until a container-matched `UNITY_LICENSE` `.ulf` (generated from `.github/workflows/request-unity-alf.yml`) or Pro/Plus credentials are configured and `smoke-6.0` + `main-core` pass, at which point `push` (`main-core`) and weekly `schedule` (`full-6.0-to-6.6`) can be re-enabled.
-- `permissions: contents: read`, `ubuntu-latest` only, `timeout-minutes: 90`,
-  `fail-fast: false`, `max-parallel: 1` (serializes matrix lanes so concurrent jobs do not exhaust Personal seats), preview lanes `continue-on-error: true`.
+- Triggers:
+  - `push` to `main` (`main-core`).
+  - Weekly `schedule` (`0 6 * * 1`, `full-6.0-to-6.7`).
+  - Manual `workflow_dispatch` with `mode` choice (default `smoke-6.0`, plus `main-core`, `full-6.0-to-6.7`, `full-with-previews`) and `include_screenshots` boolean (default **false**).
+- `permissions: contents: read` and `checks: write` (for per-version GameCI Check Runs `EditMode Tests (<version>)`), `ubuntu-latest` only, `timeout-minutes: 90`, `fail-fast: false`, `max-parallel: 1` (serializes matrix lanes so concurrent jobs do not compete for the same Personal license seat), preview lanes `continue-on-error: true`, Node 24-native Actions (`actions/checkout@v7`, `actions/upload-artifact@v7`, `actions/setup-dotnet@v6`).
 - **Trust boundary:** no `pull_request`/`pull_request_target` — fork code
   never sees `UNITY_*` secrets. Secrets are only referenced inside this
   workflow on standard hosted runners.
@@ -78,14 +80,24 @@ and the run aborts if a Unity `using` directive appears.
 
 | Lane | Versions | Status |
 | --- | --- | --- |
-| `smoke-6.0` | `6000.0.85f2` | Historical LTS (standard support ended Oct 2026). Retained as the `6000.0+` compatibility/support **floor** — not "current". |
-| `main-core` (push to main) | `6000.0.85f2`, `6000.3.11f1`, `6000.6.8f1` | `6000.3` = current LTS (supported to Dec 2027); `6000.6.8f1` = current incremental Update; `6000.0.85f2` = floor. |
-| `full-6.0-to-6.6` (weekly) | main-core + `vars.UNITY_6000_{1,2,3,4,5}_VERSION` | Intermediate lines only run when Jan configures a real published patch version per var; unset vars are skipped, never guessed. |
-| `full-with-previews` (opt-in) | full + `vars.UNITY_6000_7_VERSION`, `vars.UNITY_7000_0_VERSION` | Strictly non-blocking (`continue-on-error`), gated on non-empty vars, **never labeled supported**. |
+| `smoke-6.0` | `6000.0.85f2` | 6.0 LTS compatibility/support **floor** — not "current". |
+| `main-core` (push to main) | `6000.0.85f2`, `6000.3.11f1`, `6000.7.0f1` | `6000.0.85f2` = floor; `6000.3.11f1` = 6.3 LTS; `6000.7.0f1` = 6.7 LTS. |
+| `full-6.0-to-6.7` (weekly) | `main-core` + `vars.UNITY_6000_{1..6}_VERSION` | Intermediate lines (including `6000.6`) only run when configured with a real published patch version per var; unset vars are skipped, never guessed. |
+| `full-with-previews` (opt-in) | `full-6.0-to-6.7` + `vars.UNITY_6000_8_VERSION`, `vars.UNITY_7000_0_VERSION` | Strictly non-blocking (`continue-on-error`), gated on non-empty vars, **never labeled supported**. |
 
 `package.json` declares `"unity": "6000.0"` — the package support floor.
 The matrix above is the *verification* policy, deliberately wider than the
 floor and narrower than "everything".
+
+**Unity 6.7 LTS + `com.unity.localization@2.0.0` note:** Unity 6.7 LTS resolves
+`com.unity.localization@2.0.0` alongside Unity's built-in `Unity.SmartStrings`
+module and marks `UnityEngine.Localization.SmartFormat` `[Obsolete]`. Because
+LocSuite I2 Migrator writes `com.unity.localization` `StringTableCollection`
+assets, package string formatting still uses
+`UnityEngine.Localization.SmartFormat` (`I2ParameterConverterSmartFormatTests`
+scopes `#pragma warning disable CS0618` so all 388 tests validate the real
+package formatter with zero warnings). Users on 6.7 LTS can optionally run
+Unity's Built-in Localization Upgrade Wizard afterward.
 
 #### Runner, disk, and image assumptions
 
@@ -96,38 +108,47 @@ floor and narrower than "everything".
   deliberately **kept** — the evaluator step needs it.
 - Docker image: `game-ci/unity-test-runner@v4` with explicit
   `customImage: unityci/editor:ubuntu-<version>-base-4.0.0`.
-  **Verified on Docker Hub (09.12.2026)** for all three core versions
+  **Verified in live hosted runs (10.12.2026)** for all three core versions
   (`ubuntu-6000.0.85f2-base-4.0.0`, `ubuntu-6000.3.11f1-base-4.0.0`,
-  `ubuntu-6000.6.8f1-base-4.0.0`). The `-base` tag is assumed sufficient for
-  EditMode tests; if GameCI requires a target-platform suffix, override the
-  rolling suffix with repo var `UNITY_EDITOR_IMAGE_ROLLING` (default `4.0.0`).
-  `UNITY_EDITOR_IMAGE` (full image ref) is honored **only** for the
-  `smoke-6.0` single-lane debug override — every matrix lane always resolves
-  its own `unityci/editor:ubuntu-<version>-base-<rolling>` tag, so one var
-  can never silently relabel all lanes. For var-configured
-  6000.1–6000.5 versions the same tag pattern is assumed — verify the tag
-  exists on Docker Hub before setting the version var.
-- `githubToken` is intentionally **not** passed: with `contents: read` the
-  action cannot create check runs; results are consumed via uploaded
-  artifacts instead.
+  `ubuntu-6000.7.0f1-base-4.0.0`). Override the rolling suffix with repo var
+  `UNITY_EDITOR_IMAGE_ROLLING` (default `4.0.0`). `UNITY_EDITOR_IMAGE`
+  (full image ref) is honored **only** for the `smoke-6.0` single-lane debug
+  override — every matrix lane otherwise resolves its own
+  `unityci/editor:ubuntu-<version>-base-<rolling>` tag, so one var can never
+  silently relabel all lanes. For var-configured `6000.1`–`6000.6` versions
+  the same tag pattern is assumed — verify the tag exists on Docker Hub
+  before setting the version var.
+- **`GITHUB_TOKEN` + pinned `cliVersion`:** `GITHUB_TOKEN: ${{ github.token }}`
+  and `cliVersion: ${{ vars.GAMECI_CLI_VERSION || 'v0.1.77' }}` avoid
+  unauthenticated GitHub API `403` rate-limit failures on `/releases/latest`
+  from shared runner IPs. With `permissions: checks: write` and per-version
+  `checkName: EditMode Tests (<version>)`, each matrix lane publishes its own
+  Check Run cleanly without overwriting sibling lanes.
+- **`--shm-size=1025m` on raw `docker run`:** Both raw `docker run`
+  invocations (`Headless CLI smoke` and `Capture UI screenshots under xvfb`)
+  pass `--shm-size=1025m`. Unity 6.6+/6.7 Linux UDS IPC requires >1 GiB
+  shared memory and aborts with exit `134` under Docker's default 64 MB
+  `/dev/shm`.
 - License secrets (matching `game-ci/cli` `v0.1.77`):
-  1. `UNITY_LICENSE` (`.ulf` file generated from the Linux container's `.alf` via `.github/workflows/request-unity-alf.yml`, matching `unityci/editor`'s fixed `/etc/machine-id` without storing any Unity account password or disabling 2FA in GitHub Secrets; a local Windows `Unity_lic.ulf` fails in Linux containers with `Code 400: Machine bindings don't match`)
-  2. `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (Pro/Plus serial)
-  3. `UNITY_EMAIL` + `UNITY_PASSWORD` (Personal free seat via `Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf` EXIT trap; requires 2FA disabled on that account).
+  1. **Personal (free) credentials (active & verified):** `UNITY_EMAIL` +
+     `UNITY_PASSWORD` for a dedicated zero-privilege CI Unity account
+     (`unity-ci@janbures.dev`, 2FA disabled) via
+     `Unity.Licensing.Client --activate-all --include-personal` + `--return-ulf`
+     / editor `-returnlicense` EXIT trap, serialized with `max-parallel: 1`.
+  2. **Pro/Plus serial:** `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD`.
+  3. **Offline `.ulf` (`UNITY_LICENSE`):** Enterprise/Industry seats only
+     (Unity permanently discontinued manual `.alf -> .ulf` generation for
+     Personal seats; a local Windows `Unity_lic.ulf` fails in Linux containers
+     with `Code 400: Machine bindings don't match`).
   A guard step fails fast with a sanitized message when none of the three is complete; values are never echoed.
-
-### `.github/workflows/request-unity-alf.yml` — secret-free Linux container `.alf` generator
-
-- Triggers: manual `workflow_dispatch` with `unity_version` (default `6000.0.85f2`). Zero secrets required (`permissions: contents: read`).
-- Runs `unity-editor -batchmode -nographics -quit -createManualActivationFile` inside the exact `unityci/editor:ubuntu-<version>-base-4.0.0` container so the exported `Unity_v*.alf` captures the container's `/etc/machine-id` / `Machine Id`.
-- Uploads `Unity_v*.alf` and `create-alf.log` (`retention-days: 1`) so Jan can convert it to a container-bound `Unity_lic.ulf` and save it as `UNITY_LICENSE` without storing any Unity password in CI.
 
 #### Per-lane flow (headless job)
 
-1. Build disposable project at `$GITHUB_WORKSPACE/ci-project` (a **visible**,
-   non-dot directory — `actions/upload-artifact@v4` silently excludes
-   dot-prefixed paths): copies
-   `TestProject/Assets`, **vendors the package into
+1. Build disposable project at `$GITHUB_WORKSPACE/ci-project` and pre-create
+   `$GITHUB_WORKSPACE/artifacts` (both **visible**, non-dot directories —
+   `actions/upload-artifact@v7` silently excludes dot-prefixed paths, and
+   pre-creating `artifacts/` on the host avoids `root`-only ownership issues):
+   copies `TestProject/Assets`, **vendors the package into
    `ci-project/Packages/dev.janbures.locsuite.i2-migrator`** and rewrites
    `Packages/manifest.json` to `"file:dev.janbures.locsuite.i2-migrator"`
    (`file:` paths resolve relative to the project's `Packages/` folder, so
@@ -136,14 +157,16 @@ floor and narrower than "everything".
    the matrix version — the repo's `TestProject/ProjectSettings/ProjectVersion.txt`
    is never modified.
 2. `game-ci/unity-test-runner@v4`, `testMode: editmode`, relative
-   `projectPath: ci-project` / `artifactsPath: artifacts` (`coverageEnabled`
-   is left unset because `game-ci` CLI `v0.1.77` rejects `coverageEnabled: false`
-   as `--no-coverageEnabled`).
-3. CLI smoke: raw `docker run -v $CI_PROJECT_DIR:/project` of the same
-   image executing `I2MigratorCli.RunFromCommandLine` (`--mode dry-run
-   --report-dir smoke/Reports/CiSmoke`) against the synthetic clean-room
-   CSV fixture. Logs live under `ci-project/smoke/` so they can never be
-   confused with EditMode results. The step then asserts **both**
+   `projectPath: ci-project` / `artifactsPath: artifacts`, per-version
+   `checkName: EditMode Tests (${{ matrix.version }})`, pinned
+   `cliVersion: ${{ vars.GAMECI_CLI_VERSION || 'v0.1.77' }}`
+   (`coverageEnabled` is left unset because `game-ci` CLI `v0.1.77` rejects
+   `coverageEnabled: false` as `--no-coverageEnabled`).
+3. CLI smoke: raw `docker run --rm --shm-size=1025m -v "$CI_PROJECT_DIR:/project"`
+   of the same image executing `I2MigratorCli.RunFromCommandLine`
+   (`--mode dry-run --report-dir smoke/Reports/CiSmoke`) against the synthetic
+   clean-room CSV fixture. Logs live under `ci-project/smoke/` so they can
+   never be confused with EditMode results. The step then asserts **both**
    `migration-report.json` and `migration-report.md` exist and are
    non-empty (`test -s`) — a missing/empty report fails the lane.
 4. `run-unity-tests.ps1 -EvaluateOnly` over the produced NUnit XML + editor
@@ -155,7 +178,9 @@ floor and narrower than "everything".
    files — there is no fallback to `ci-project` logs, so the CLI smoke log
    (`ci-cli-smoke.log`, `license-activate.log`, `license-return.log` under
    `ci-project/smoke/`) can never be evaluated as the EditMode log.
-5. `actions/upload-artifact@v4` (`retention-days: 7`, `if: always()`).
+5. `Record Unity version provenance` (`sudo chown` on `$CI_ARTIFACTS_DIR`
+   before writing `actual-unity-version.txt`) followed by
+   `actions/upload-artifact@v7` (`retention-days: 7`, `if: always()`).
 
 #### License activation inside raw `docker run` (CLI smoke + screenshots)
 
@@ -180,8 +205,10 @@ the return may not complete until Unity's seat timeout reclaims it. The
 `headless` matrix sets `max-parallel: 1` and `unity-6-0-ui-screenshots` depends
 on `headless` so concurrent jobs do not compete for the same seat.
 
-The raw `docker run` paths are **unverified on hosted runners** (next `smoke-6.0`
-dispatch will confirm).
+The CLI smoke raw `docker run` path and Personal seat activation/return are
+**verified on hosted runners** across `6000.0.85f2`, `6000.3.11f1`, and
+`6000.7.0f1` (run `48471765530`); only the opt-in screenshot `xvfb` capture
+remains unverified.
 
 #### `unity-6-0-ui-screenshots` job — experimental, opt-in only
 
@@ -191,7 +218,7 @@ dispatch will confirm).
   the workflow even if xvfb/license/capture breaks.
 - Builds a second disposable project at the **visible** `ci-project-shots/`
   dir (same vendored-package approach; dot-prefixed dirs are silently
-  excluded by `actions/upload-artifact@v4`) and
+  excluded by `actions/upload-artifact@v7`) and
   drops a temporary `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside
   the disposable project** (never committed). `Capture()` opens
   `I2MigratorWindow` via `EditorWindow.GetWindow`, forces a 1280×800
@@ -207,11 +234,11 @@ dispatch will confirm).
 **Known limitations (honest status):**
 
 - Graphical capture on Linux `xvfb` + Mesa inside `unityci/editor` is
-  **unverified on hosted runners**. The verified local route is Windows
-  Unity with `-force-d3d12` (per project docs); the hosted Linux route may
-  produce black/empty captures, lack `scrot`/`import`, or fail license
-  activation inside a raw `docker run` (the GameCI entrypoint's activation
-  behavior for `UNITY_*` env vars is assumed, not confirmed).
+  **unverified on hosted runners** (raw-docker Personal license activation is
+  confirmed via the CLI smoke step, while `ScreenCapture`/`scrot`/`import`
+  under `xvfb` remain unverified). The verified local route is Windows Unity
+  with `-force-d3d12` (per project docs); the hosted Linux route may produce
+  black/empty captures or lack `scrot`/`import`.
 - `ScreenCapture.CaptureScreenshot` in batchmode may capture a blank
   buffer; the X11 fallback depends on tools present in the image.
 - The window is captured in its default Source step state only; driving
@@ -219,58 +246,53 @@ dispatch will confirm).
 - Because of all this, the lane is **disabled by default**
   (`include_screenshots` defaults to `false`) and never blocks anything.
 
-## 3. Hosted validation rollout plan
+## 3. Hosted validation status & remaining optional checks
 
-1. Jan enables Actions on the repo and sets license secrets
-   (`UNITY_LICENSE` or `UNITY_SERIAL`+`UNITY_EMAIL`+`UNITY_PASSWORD`).
-2. Merge this branch; confirm `pr-gate.yml` passes on the PR (secret-free,
-   fork-safe).
-3. First hosted run: `workflow_dispatch` → `mode: smoke-6.0` on
-   `unity-compatibility.yml`. Verify the `6000.0.85f2` lane end-to-end
-   (EditMode XML evaluation + CLI smoke + artifacts). Fix image-tag or
-   license-activation assumptions here before expanding.
-4. Then `mode: main-core` (covers push-to-main behavior), then let the
-   weekly `full-6.0-to-6.6` schedule run.
-5. Optionally dispatch `full-with-previews` after setting
-   `UNITY_6000_7_VERSION`/`UNITY_7000_0_VERSION` to real published versions
-   with existing `unityci/editor` tags.
-6. Try `include_screenshots: true` once; inspect artifacts before relying
-   on the lane.
+Completed on standard GitHub-hosted runners (`ubuntu-latest`/`windows-latest` + GameCI):
+- `pr-gate.yml` (secret-free fork PR gate, Node 24 actions).
+- `unity-compatibility.yml` `smoke-6.0` (`6000.0.85f2`) and `main-core` (`6000.0.85f2`, `6000.3.11f1`, `6000.7.0f1`) with Personal CI seat activation, EditMode tests, CLI smoke dry-run + reports, provenance, and zero Node 20 deprecation warnings.
+- Automatic triggers re-enabled: `push` to `main` (`main-core`) and weekly Monday `06:00 UTC` `schedule` (`full-6.0-to-6.7`).
+
+Remaining optional checks:
+1. Optionally configure `UNITY_6000_{1..6}_VERSION` before or around the weekly `full-6.0-to-6.7` schedule.
+2. Optionally dispatch `full-with-previews` after setting `UNITY_6000_8_VERSION` / `UNITY_7000_0_VERSION` to real published versions with existing `unityci/editor` tags.
+3. Optionally dispatch `include_screenshots: true` once and inspect uploaded artifacts before relying on the Linux screenshot lane.
+4. Decide whether to require `PR Gate` status checks in branch protection on `main`.
 
 ## 4. Verification ledger
 
-### Locally verified (this machine, 09.12.2026)
+### Locally verified (Windows workstation, 09.12.2026–10.12.2026)
 
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-pure-csharp-tests.ps1`
-  → `dotnet test exit: 0 | TRX executed: 294 | TRX total: 294 | TRX failed+error: 0` — **294 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1).
-- `pwsh -NoProfile -File scripts/run-pure-csharp-tests.ps1` → same result, **294/294** (pwsh 7.7.0).
-- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty` → `RESULT: PASSED` (all 9 static checks; git-status check skipped via `-AllowDirty`).
-- Docker Hub tag check via API: `ubuntu-6000.0.85f2-base-4.0.0`,
-  `ubuntu-6000.3.11f1-base-4.0.0`, `ubuntu-6000.6.8f1-base-4.0.0` all exist.
-- GameCI docs (`game.ci/docs/github/test-runner`): `testMode: editmode`,
-  `customImage`, `artifactsPath` output, Linux-only constraint confirmed.
+  → `dotnet test exit: 0 | TRX executed: 294 | TRX total: 294 | TRX failed+error: 0` — **294 tests, 0 failures, 0 warnings** (Windows PowerShell 5.1; also verified on `pwsh` 7.7.0).
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release-rc.ps1 -AllowDirty` → `RESULT: PASSED` (static RC + clean-room checks; git-status check skipped via `-AllowDirty`).
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-unity-tests.ps1 -UnityVersions "6000.3.11f1"` → **388 passed, 0 failed, 0 skipped, 0 compiler/package warnings, 0 errors**.
 
-### Hosted GitHub Actions verification (09.12.2026)
+### Hosted GitHub Actions verification (10.12.2026)
 
-- **`pr-gate.yml` (`PR Gate`) — PASSED** on PR #1 (`950b8ac`):
-  - `Secret-free checks (ubuntu-latest)`: PyYAML syntax validation, 8-case matrix-plan preflight, PowerShell AST parse, **294/294** pure-C# NUnit tests on .NET 8, and synthetic evaluator smoke test (`clean` accepted, failed XML + compiler warning rejected).
-  - `Static release-candidate gate (windows-latest)`: `verify-release-rc.ps1 -AllowDirty` **PASSED** (`10/10` checks).
-- **`unity-compatibility.yml` (`smoke-6.0`, run `48420988255`) — BLOCKED on Windows `.ulf` machine bindings:**
-  - Standard `ubuntu-latest` matrix resolution, checkout, secret presence check, disk cleanup, disposable project build, `unityci/editor:ubuntu-6000.0.85f2-base-4.0.0` Docker pull, provenance logging (`actual-unity-version.txt`), and artifact upload all succeeded.
-  - `game-ci/unity-test-runner@v4` failed before project import with `[Licensing::Client] Error: Code 400 while processing request (status: Machine bindings don't match)` (`Machine Id: D7nTUnjNAmtsUMcnoyrqkgIbYdM=`) when loading the Windows `Unity_lic.ulf` secret.
-- **`unity-compatibility.yml` (`smoke-6.0`, run `48429248848`) — FAILED in GameCI CLI argument parsing:**
-  - Setting `coverageEnabled: false` on `game-ci/unity-test-runner@v4` caused `game-ci` CLI `v0.1.77` to pass `--no-coverageEnabled`, which exited `1` (`[WARN] Unknown argument: noCoverageEnabled`) before invoking Docker. Removed `coverageEnabled: false` and removed account credentials from CI in favor of `.github/workflows/request-unity-alf.yml` -> `UNITY_LICENSE`.
+- **`pr-gate.yml` (`PR Gate`) — PASSED** on PR #9 (run `48471608217`, `99a2c34`, Node 24 actions):
+  - `Secret-free checks (ubuntu-latest)`: PyYAML syntax validation, 8-case matrix-plan preflight, PowerShell AST parse, **294/294** pure-C# NUnit tests on .NET 8, and synthetic evaluator smoke test.
+  - `Static release-candidate gate (windows-latest)`: `verify-release-rc.ps1 -AllowDirty` **PASSED**.
+- **`unity-compatibility.yml` (`smoke-6.0`, run `48460000960`, `b3a25e9`) — PASSED:**
+  - `6000.0.85f2 (b028303d8e7d)`: **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors (`GATE: PASS`), CLI smoke green (`migration-report.json` + `migration-report.md` emitted).
+- **`unity-compatibility.yml` (`main-core`, run `48471765530`, `94804f0`) — PASSED across all 3 LTS versions** on standard `ubuntu-latest` + `game-ci/unity-test-runner@v4`, with **0 Actions annotations** (zero Node 20 deprecation warnings):
+  - `6000.0.85f2 (b028303d8e7d)` (`unityci/editor:ubuntu-6000.0.85f2-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
+  - `6000.3.11f1 (3000ef702840)` (`unityci/editor:ubuntu-6000.3.11f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
+  - `6000.7.0f1 (ea2b73bb28cf)` (`unityci/editor:ubuntu-6000.7.0f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
 
-### NOT yet verified — requires container `.ulf` (`UNITY_LICENSE`) run
+### Earlier hosted troubleshooting (09.12.2026)
 
-- `game-ci/unity-test-runner@v4` container `.ulf` activation + EditMode execution + `artifacts/editmode-results.xml` / `artifacts/editmode.log` evaluation inside `unityci/editor:ubuntu-*-base-4.0.0`.
-- Raw `docker run` license activation and headless CLI smoke step (`I2MigratorCli.RunFromCommandLine`) inside the GameCI container.
-- The opt-in `unity-6.0-ui-screenshots` lane (xvfb capture, scrot/import availability, PNG validity).
+- Initial `smoke-6.0` attempts hit Windows `Unity_lic.ulf` Linux machine-binding mismatch (`run 48420988255`, `Code 400: Machine bindings don't match`) and `coverageEnabled: false` argument rejection in `game-ci` CLI `v0.1.77` (`run 48429248848`). Both were resolved, and the temporary `.github/workflows/request-unity-alf.yml` helper was removed once Unity confirmed manual `.alf -> .ulf` activation is restricted to Enterprise/Industry seats and Personal CI activation succeeded via `unity-ci@janbures.dev`.
 
-### Jan's prerequisites
+### NOT yet verified on hosted runners
 
-- Run `.github/workflows/request-unity-alf.yml` (`workflow_dispatch`, no secrets needed), download the uploaded `Unity_v6000.0.85f2.alf` artifact, convert it to `.ulf`, and save the `.ulf` contents in repository secret `UNITY_LICENSE` (keeping Jan's Unity account 2FA enabled and password off GitHub Secrets).
-- Optional repository variables: `UNITY_6000_{1..5}_VERSION`,
-  `UNITY_6000_7_VERSION`, `UNITY_7000_0_VERSION`,
-  `UNITY_EDITOR_IMAGE`, `UNITY_EDITOR_IMAGE_ROLLING`.
-- Decide branch-protection use of the `PR Gate` checks after first green run.
+- The opt-in `unity-6-0-ui-screenshots` lane (`xvfb` capture, `scrot`/`import` availability, PNG validity).
+- Optional var-configured `6000.1`–`6000.6` intermediate lanes and non-blocking `6000.8` / `7000.0` preview lanes.
+
+### Optional configuration
+
+- Optional repository variables: `UNITY_6000_{1..6}_VERSION`,
+  `UNITY_6000_8_VERSION`, `UNITY_7000_0_VERSION`,
+  `UNITY_EDITOR_IMAGE`, `UNITY_EDITOR_IMAGE_ROLLING`,
+  `GAMECI_CLI_VERSION`.
+- Optional branch protection: require `PR Gate` checks (`Secret-free checks (ubuntu-latest)` and `Static release-candidate gate (windows-latest)`) on `main`.
