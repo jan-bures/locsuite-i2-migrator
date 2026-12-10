@@ -202,62 +202,61 @@ raw-docker lanes therefore mirror `game-ci/cli` `v0.1.77`:
 Honest caveat: the `EXIT` return trap is **best-effort** (`|| true` inside the
 trap) — if a container dies hard (OOM kill or `docker run --rm` teardown race),
 the return may not complete until Unity's seat timeout reclaims it. The
-`headless` matrix sets `max-parallel: 1` and `unity-6-0-ui-screenshots` depends
+`headless` matrix sets `max-parallel: 1` and `unity-ui-screenshots` depends
 on `headless` so concurrent jobs do not compete for the same seat.
 
-The CLI smoke raw `docker run` path and Personal seat activation/return are
-**verified on hosted runners** across `6000.0.85f2`, `6000.3.11f1`, and
-`6000.7.0f1` (run `48471765530`); only the opt-in screenshot `xvfb` capture
-remains unverified.
+The CLI smoke raw `docker run` path, Personal seat activation/return, and
+the opt-in `unity-ui-screenshots` `xvfb` + `llvmpipe` capture on `6000.7.0f1`
+(run `48480214806`) are all **verified on hosted runners**.
 
-#### `unity-6-0-ui-screenshots` job — experimental, opt-in only
+#### `unity-ui-screenshots` job — experimental, opt-in only (`6000.7.0f1`)
 
 - Runs **only** on `workflow_dispatch` with `include_screenshots: true`,
-  pinned to `6000.0.85f2`, `ubuntu-latest`, `xvfb-run -a -s "-screen 0
-  1280x800x24"`, with `continue-on-error: true` — opting in can never fail
-  the workflow even if xvfb/license/capture breaks.
+  pinned to `6000.7.0f1` (`unityci/editor:ubuntu-6000.7.0f1-base-4.0.0`),
+  `ubuntu-latest`, `timeout 600 xvfb-run -a -s "-screen 0 1440x960x24 +extension GLX +render -noreset"`,
+  software OpenGL (`LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`,
+  `-force-glcore`), with `continue-on-error: true` — opting in can never fail
+  the headless matrix even if capture hits an issue.
 - Builds a second disposable project at the **visible** `ci-project-shots/`
   dir (same vendored-package approach; dot-prefixed dirs are silently
-  excluded by `actions/upload-artifact@v7`) and
-  drops a temporary `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside
-  the disposable project** (never committed). `Capture()` opens
-  `I2MigratorWindow` via `EditorWindow.GetWindow`, forces a 1280×800
-  layout, then registers an `EditorApplication.update` callback that counts
-  ~20 repaint frames (`window.Repaint()` each tick — **no
-  `Thread.Sleep`**, which would block Unity's main thread before any
-  UI Toolkit frame draws), fires `ScreenCapture.CaptureScreenshot` + an
-  X11 root grab (`scrot`/`import`) if the image ships them, unsubscribes
-  itself, and exits after ~30 frames.
-- Uploads PNGs + Unity log (`retention-days: 7`). **No pixel diffing, no
-  gating** — screenshots are for human review.
+  excluded by `actions/upload-artifact@v7`) and drops a temporary
+  `Assets/Editor/LocSuiteCiScreenshot.cs` **only inside the disposable
+  project** (never committed). `Capture()` opens `I2MigratorWindow` as a
+  utility window (`1280×840`, `minSize 1180×760`), loads
+  `Assets/I2LocSuite/synthetic_i2_export.csv`, and drives a 4-stage
+  `EditorApplication.update` state machine (`>= 15` frames and `>= 1.5s` per
+  stage, `Repaint()` each tick — **no `Thread.Sleep`**) capturing
+  `InternalEditorUtility.ReadScreenPixel` PNGs across all four wizard steps
+  (`01-source.png`, `02-preview.png`, `03-migrate.png`, `04-report.png`, plus
+  optional X11 `scrot`/`import` fallback on step 0), logging non-black pixel
+  counts and unique quantized colors before exiting cleanly.
+- Uploads PNGs + Unity log (`unity-6000.7.0f1-ui-screenshots`,
+  `retention-days: 7`). **No pixel diffing, no gating** — screenshots are for
+  human review.
 
-**Known limitations (honest status):**
+**Known caveats:**
 
-- Graphical capture on Linux `xvfb` + Mesa inside `unityci/editor` is
-  **unverified on hosted runners** (raw-docker Personal license activation is
-  confirmed via the CLI smoke step, while `ScreenCapture`/`scrot`/`import`
-  under `xvfb` remain unverified). The verified local route is Windows Unity
-  with `-force-d3d12` (per project docs); the hosted Linux route may produce
-  black/empty captures or lack `scrot`/`import`.
-- `ScreenCapture.CaptureScreenshot` in batchmode may capture a blank
-  buffer; the X11 fallback depends on tools present in the image.
-- The window is captured in its default Source step state only; driving
-  Preview/Report states would need additional editor scripting.
-- Because of all this, the lane is **disabled by default**
-  (`include_screenshots` defaults to `false`) and never blocks anything.
+- Minimal Linux `unityci/editor` containers do not ship CJK fallback fonts,
+  so non-Latin entries (for example Japanese text in `02-preview.png`) render
+  as replacement boxes inside the container while English UI copy, layout,
+  badges, banners, and footer actions render cleanly.
+- Hosted Linux capture exercises the dark Editor theme on `6000.7.0f1`;
+  light-theme and Windows `-force-d3d12` captures remain local checks.
+- The lane stays **disabled by default** (`include_screenshots` defaults to
+  `false`) and non-blocking (`continue-on-error: true`).
 
 ## 3. Hosted validation status & remaining optional checks
 
 Completed on standard GitHub-hosted runners (`ubuntu-latest`/`windows-latest` + GameCI):
 - `pr-gate.yml` (secret-free fork PR gate, Node 24 actions).
 - `unity-compatibility.yml` `smoke-6.0` (`6000.0.85f2`) and `main-core` (`6000.0.85f2`, `6000.3.11f1`, `6000.7.0f1`) with Personal CI seat activation, EditMode tests, CLI smoke dry-run + reports, provenance, and zero Node 20 deprecation warnings.
-- Automatic triggers re-enabled: `push` to `main` (`main-core`) and weekly Monday `06:00 UTC` `schedule` (`full-6.0-to-6.7`).
+- Automatic triggers re-enabled: `push` to `main` (`main-core`, verified live in run `48475288401`) and weekly Monday `06:00 UTC` `schedule` (`full-6.0-to-6.7`).
+- `unity-ui-screenshots` (`6000.7.0f1` opt-in 4-step screenshot capture via `xvfb` + `llvmpipe` + `-force-glcore` + `ReadScreenPixel`).
 
 Remaining optional checks:
 1. Optionally configure `UNITY_6000_{1..6}_VERSION` before or around the weekly `full-6.0-to-6.7` schedule.
 2. Optionally dispatch `full-with-previews` after setting `UNITY_6000_8_VERSION` / `UNITY_7000_0_VERSION` to real published versions with existing `unityci/editor` tags.
-3. Optionally dispatch `include_screenshots: true` once and inspect uploaded artifacts before relying on the Linux screenshot lane.
-4. Decide whether to require `PR Gate` status checks in branch protection on `main`.
+3. Decide whether to require `PR Gate` status checks in branch protection on `main`.
 
 ## 4. Verification ledger
 
@@ -279,6 +278,10 @@ Remaining optional checks:
   - `6000.0.85f2 (b028303d8e7d)` (`unityci/editor:ubuntu-6000.0.85f2-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
   - `6000.3.11f1 (3000ef702840)` (`unityci/editor:ubuntu-6000.3.11f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
   - `6000.7.0f1 (ea2b73bb28cf)` (`unityci/editor:ubuntu-6000.7.0f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
+- **`unity-compatibility.yml` (automatic `push` to `main`, `main-core`, run `48475288401`, `a52d5ed`) — PASSED across all 3 LTS versions** (`Resolve matrix`, `6000.0.85f2`, `6000.3.11f1`, `6000.7.0f1`).
+- **`unity-compatibility.yml` (`unity-ui-screenshots` on `6000.7.0f1`, run `48480214806`, `bb4de53`) — PASSED:**
+  - Rendered `I2MigratorWindow` (`1280×840`) under `xvfb-run` (`1440x960x24`) + software OpenGL (`Renderer: llvmpipe (LLVM 20.1.2, 256 bits)`, `4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5`, `-force-glcore`).
+  - Captured all four wizard steps via `InternalEditorUtility.ReadScreenPixel` (`1075200/1075200` non-black pixels each, visually confirmed crisp and unclipped): `01-source.png` (`127,451` bytes, `187` colors), `02-preview.png` (`136,438` bytes, `146` colors), `03-migrate.png` (`81,260` bytes, `190` colors), `04-report.png` (`146,046` bytes, `196` colors).
 
 ### Earlier hosted troubleshooting (09.12.2026)
 
@@ -286,7 +289,6 @@ Remaining optional checks:
 
 ### NOT yet verified on hosted runners
 
-- The opt-in `unity-6-0-ui-screenshots` lane (`xvfb` capture, `scrot`/`import` availability, PNG validity).
 - Optional var-configured `6000.1`–`6000.6` intermediate lanes and non-blocking `6000.8` / `7000.0` preview lanes.
 
 ### Optional configuration
