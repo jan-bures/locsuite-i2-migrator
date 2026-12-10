@@ -225,6 +225,7 @@ jobs:
         id: unity-tests
         uses: game-ci/unity-test-runner@v4
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -248,6 +249,7 @@ jobs:
           testMode: editmode
           artifactsPath: artifacts
           checkName: EditMode Tests (${{ matrix.version }})
+          cliVersion: ${{ vars.GAMECI_CLI_VERSION || 'v0.1.77' }}
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
         shell: bash
