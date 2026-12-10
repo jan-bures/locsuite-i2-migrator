@@ -24,13 +24,14 @@ name: Unity Compatibility
 # Mode semantics (see docs/ci-compatibility.md):
 #   smoke-6.0           - single 6000.0 lane (6000.0.85f2). Default for
 #                         workflow_dispatch; use this first.
-#   main-core           - 6000.0.85f2 + 6000.3.11f1 + 6000.6.8f1 (intended push
-#                         to main core matrix once automatic triggers resume).
-#   full-6.0-to-6.6     - main-core plus any 6000.1-6000.5 patch versions
-#                         configured via repo vars UNITY_6000_{1..5}_VERSION
+#   main-core           - 6000.0.85f2 + 6000.3.11f1 + 6000.7.0f1 (6.0 LTS floor
+#                         + 6.3 LTS + 6.7 LTS; intended push to main core matrix
+#                         once automatic triggers resume).
+#   full-6.0-to-6.7     - main-core plus any 6000.1-6000.6 patch versions
+#                         configured via repo vars UNITY_6000_{1..6}_VERSION
 #                         (intended weekly schedule matrix).
-#   full-with-previews  - full-6.0-to-6.6 plus optional preview lanes from
-#                         vars UNITY_6000_7_VERSION / UNITY_7000_0_VERSION.
+#   full-with-previews  - full-6.0-to-6.7 plus optional preview lanes from
+#                         vars UNITY_6000_8_VERSION / UNITY_7000_0_VERSION.
 #                         Preview lanes are strictly non-blocking and are
 #                         NEVER labeled "supported".
 
@@ -45,7 +46,7 @@ on:
         options:
           - smoke-6.0
           - main-core
-          - full-6.0-to-6.6
+          - full-6.0-to-6.7
           - full-with-previews
       include_screenshots:
         description: 'Also run the experimental 6000.0 UI screenshot lane (xvfb, unverified on hosted runners)'
@@ -81,14 +82,15 @@ jobs:
           V6003: ${{ vars.UNITY_6000_3_VERSION }}
           V6004: ${{ vars.UNITY_6000_4_VERSION }}
           V6005: ${{ vars.UNITY_6000_5_VERSION }}
-          V6007: ${{ vars.UNITY_6000_7_VERSION }}
+          V6006: ${{ vars.UNITY_6000_6_VERSION }}
+          V6008: ${{ vars.UNITY_6000_8_VERSION }}
           V7000: ${{ vars.UNITY_7000_0_VERSION }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
             mode="main-core"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            mode="full-6.0-to-6.6"
+            mode="full-6.0-to-6.7"
           else
             mode="$INPUT_MODE"
           fi
@@ -104,17 +106,17 @@ jobs:
             main-core)
               add "6000.0.85f2" "false"
               add "6000.3.11f1" "false"
-              add "6000.6.8f1" "false"
+              add "6000.7.0f1" "false"
               ;;
-            full-6.0-to-6.6|full-with-previews)
+            full-6.0-to-6.7|full-with-previews)
               add "6000.0.85f2" "false"
               add "6000.3.11f1" "false"
-              add "6000.6.8f1" "false"
-              for v in "$V6001" "$V6002" "$V6003" "$V6004" "$V6005"; do
+              add "6000.7.0f1" "false"
+              for v in "$V6001" "$V6002" "$V6003" "$V6004" "$V6005" "$V6006"; do
                 if [ -n "$v" ]; then add "$v" "false"; fi
               done
               if [ "$mode" = "full-with-previews" ]; then
-                if [ -n "$V6007" ]; then add "$V6007" "true"; fi
+                if [ -n "$V6008" ]; then add "$V6008" "true"; fi
                 if [ -n "$V7000" ]; then add "$V7000" "true"; fi
               fi
               ;;
@@ -138,7 +140,7 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Preview lanes (6000.7 / 7000.0) are informational only - they must
+    # Preview lanes (6000.8 / 7000.0) are informational only - they must
     # never block the supported-version signal.
     continue-on-error: ${{ matrix.preview == true }}
     strategy:
@@ -238,8 +240,8 @@ jobs:
           # Verified Docker Hub tags for the three core versions:
           #   unityci/editor:ubuntu-6000.0.85f2-base-4.0.0
           #   unityci/editor:ubuntu-6000.3.11f1-base-4.0.0
-          #   unityci/editor:ubuntu-6000.6.8f1-base-4.0.0
-          # For var-configured 6000.1-6000.5 versions the same tag pattern is
+          #   unityci/editor:ubuntu-6000.7.0f1-base-4.0.0
+          # For var-configured 6000.1-6000.6 versions the same tag pattern is
           # assumed; verify the tag exists on Docker Hub before setting the
           # version var. See docs/ci-compatibility.md.
           # vars.UNITY_EDITOR_IMAGE is a single-lane debug override and is
