@@ -217,6 +217,10 @@ the opt-in `unity-ui-screenshots` `xvfb` + `llvmpipe` capture on `6000.7.0f1`
   software OpenGL (`LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`,
   `-force-glcore`), with `continue-on-error: true` — opting in can never fail
   the headless matrix even if capture hits an issue.
+- Installs `fonts-noto-cjk` + `fontconfig` (`fc-cache -f`) inside the
+  ephemeral Docker container before license activation so OS CJK fallback
+  glyphs render cleanly in the Linux Editor UI with zero repo or UPM package
+  bloat.
 - Builds a second disposable project at the **visible** `ci-project-shots/`
   dir (same vendored-package approach; dot-prefixed dirs are silently
   excluded by `actions/upload-artifact@v7`) and drops a temporary
@@ -236,10 +240,6 @@ the opt-in `unity-ui-screenshots` `xvfb` + `llvmpipe` capture on `6000.7.0f1`
 
 **Known caveats:**
 
-- Minimal Linux `unityci/editor` containers do not ship CJK fallback fonts,
-  so non-Latin entries (for example Japanese text in `02-preview.png`) render
-  as replacement boxes inside the container while English UI copy, layout,
-  badges, banners, and footer actions render cleanly.
 - Hosted Linux capture exercises the dark Editor theme on `6000.7.0f1`;
   light-theme and Windows `-force-d3d12` captures remain local checks.
 - The lane stays **disabled by default** (`include_screenshots` defaults to
@@ -279,9 +279,9 @@ Remaining optional checks:
   - `6000.3.11f1 (3000ef702840)` (`unityci/editor:ubuntu-6000.3.11f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
   - `6000.7.0f1 (ea2b73bb28cf)` (`unityci/editor:ubuntu-6000.7.0f1-base-4.0.0`): **388 passed, 0 failed, 0 skipped**, `0` compiler/package/Unity-log warnings, `0` errors, `GATE: PASS`, CLI smoke green.
 - **`unity-compatibility.yml` (automatic `push` to `main`, `main-core`, run `48475288401`, `a52d5ed`) — PASSED across all 3 LTS versions** (`Resolve matrix`, `6000.0.85f2`, `6000.3.11f1`, `6000.7.0f1`).
-- **`unity-compatibility.yml` (`unity-ui-screenshots` on `6000.7.0f1`, run `48480214806`, `bb4de53`) — PASSED:**
-  - Rendered `I2MigratorWindow` (`1280×840`) under `xvfb-run` (`1440x960x24`) + software OpenGL (`Renderer: llvmpipe (LLVM 20.1.2, 256 bits)`, `4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5`, `-force-glcore`).
-  - Captured all four wizard steps via `InternalEditorUtility.ReadScreenPixel` (`1075200/1075200` non-black pixels each, visually confirmed crisp and unclipped): `01-source.png` (`127,451` bytes, `187` colors), `02-preview.png` (`136,438` bytes, `146` colors), `03-migrate.png` (`81,260` bytes, `190` colors), `04-report.png` (`146,046` bytes, `196` colors).
+- **`unity-compatibility.yml` (`unity-ui-screenshots` on `6000.7.0f1`, run `48480214806`, `bb4de53`, updated with CJK fallback fonts in run `48485857070`, `94909fc`) — PASSED:**
+  - Rendered `I2MigratorWindow` (`1280×840`) under `xvfb-run` (`1440x960x24`) + software OpenGL (`Renderer: llvmpipe (LLVM 20.1.2, 256 bits)`, `4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5`, `-force-glcore`) with `fonts-noto-cjk` + `fontconfig` (`fc-cache -f`) installed in the container.
+  - Captured all four wizard steps via `InternalEditorUtility.ReadScreenPixel` (`1075200/1075200` non-black pixels each, visually confirmed crisp across Latin and Japanese `こんにちは` text): `01-source.png` (`127,451` bytes, `187` colors), `02-preview.png` (`134,760` bytes, `146` colors in run `48485857070`), `03-migrate.png` (`81,260` bytes, `190` colors), `04-report.png` (`146,046` bytes, `196` colors).
 
 ### Earlier hosted troubleshooting (09.12.2026)
 
