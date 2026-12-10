@@ -269,7 +269,7 @@ jobs:
           # EXIT trap is installed BEFORE activation (best-effort, || true -
           # see docs/ci-compatibility.md). Secret values are never echoed.
           # UNVERIFIED on hosted runners - see docs/ci-compatibility.md.
-          docker run --rm \
+          docker run --rm --shm-size=1025m \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
@@ -547,7 +547,7 @@ jobs:
           # Same license handling as the headless CLI smoke: .ulf file for
           # personal licenses; -serial activation + EXIT-trap seat return
           # for Pro. Secret values are never echoed.
-          docker run --rm \
+          docker run --rm --shm-size=1025m \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
