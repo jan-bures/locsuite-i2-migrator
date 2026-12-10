@@ -7,8 +7,8 @@ LocSuite I2 Migrator moves your **I2 Localization** content into Unity's officia
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` |
-| **Dependencies** | `com.unity.localization` **1.5.14**, `com.unity.ugui` **2.0.0** |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.7.0f1` (LTS) |
+| **Dependencies** | `com.unity.localization` **1.5.14**+, `com.unity.ugui` **2.0.0** |
 
 The package declares a `6000.0` floor and is verified on the three Editor versions listed above. Other Unity 6 releases may work but are untested. The package is Editor-only: it adds zero runtime code and zero player-build cost.
 
@@ -36,7 +36,7 @@ Open the window via **Window > LocSuite > I2 Migrator**. The workflow is four st
 
 ![Source step](media/editor-window-source.png)
 
-Add every I2 source you want merged — `I2Languages.asset` / `LanguageSource` prefabs, scenes, or CSV/TSV exports — using **Browse...**, **Add**, or by typing a project-relative path. Sources are processed in the order listed.
+Add every I2 source you want merged — `I2Languages.asset` / `LanguageSource` prefabs, scenes, or CSV/TSV exports — using **Find I2 sources**, **Browse...**, **Add**, or by picking a project asset. Sources are processed in the order listed.
 
 Below the source list, set your migration options:
 

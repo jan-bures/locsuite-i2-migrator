@@ -14,9 +14,9 @@ LocSuite I2 Migrator handles the migration without requiring a compile-time depe
 
 - Parses I2 `LanguageSource` assets (`I2Languages.asset` / prefabs) via Unity YAML, plus I2 CSV/TSV exports.
 - Maps I2 languages to Unity `Locale` assets and creates `StringTableCollection` assets (single table or split by key prefix).
-- Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}` and flags I2-specific plural/gender/callback patterns for manual review.
+- Converts I2 `{[PARAM]}` parameters to Unity Smart Strings `{PARAM}` and flags I2-specific plural/gender/callback/C# callsites for manual review rather than guessing.
 - Scans scenes and prefabs for `I2.Loc.Localize` components (`TMP_Text`, legacy `Text`, `Image`, `SpriteRenderer`) and converts them to `LocalizeStringEvent` / `LocalizeSpriteEvent` with a dry-run diff preview first.
-- Always dry-run first: every migration previews the plan first and can emit `migration-report.json` / `migration-report.md` before touching assets (`--fail-on-review` blocks CLI execution when action-required items remain).
+- Always dry-run first: every migration previews the grouped plan first and can emit `migration-report.json` / `migration-report.md` before touching assets (`--fail-on-review` blocks CLI execution when action-required items remain).
 
 ## Two ways to run it
 
@@ -38,18 +38,18 @@ Add via UPM Git URL (or `Packages/manifest.json`):
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` |
-| **Dependencies** | `com.unity.localization` **1.5.14**, `com.unity.ugui` **2.0.0** |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.7.0f1` (LTS) |
+| **Dependencies** | `com.unity.localization` **1.5.14**+, `com.unity.ugui` **2.0.0** |
 
-The `6000.0` floor is the declared minimum; the tool is *verified* on the three Editor versions listed above. The package is Editor-only — zero runtime overhead, zero player-build cost.
+The `6000.0` floor is the declared minimum; the tool is *verified* across the three Editor versions listed above. The package is Editor-only — zero runtime overhead, zero player-build cost.
 
 ## Status
 
-**v1.0.0** — released (09.12.2026). See the [changelog](CHANGELOG.md), the [v1.0.0 release notes](docs/release/v1.0.0-release-notes.md), and the [getting-started guide](docs/getting-started.md) to install and run it.
+**v1.1.0** (`10.12.2026`). See the [changelog](CHANGELOG.md), [GitHub Releases](https://github.com/jan-bures/locsuite-i2-migrator/releases), and the [getting-started guide](docs/getting-started.md) to install and run it.
 
-Verification: **388** NUnit EditMode tests (plus **294** pure-C# NUnit tests via `scripts/run-pure-csharp-tests.ps1`) with **0** failures, **0** compiler warnings, and **0** package warnings, plus headless CLI smoke runs, all in Unity batchmode on `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings). Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
+Verification: **392** NUnit EditMode tests (plus **294** pure-C# NUnit tests via `scripts/run-pure-csharp-tests.ps1`) with **0** failures, **0** compiler warnings, and **0** package warnings, plus headless CLI smoke runs across `6000.0.85f2`, `6000.3.11f1`, and `6000.7.0f1` LTS in GitHub Actions CI. Declared support floor is Unity **6000.0**+ (`"unity": "6000.0"`).
 
-See [`docs/architecture.md`](docs/architecture.md) for the technical design.
+See [`docs/architecture.md`](docs/architecture.md) and [`docs/ci-compatibility.md`](docs/ci-compatibility.md) for the technical design and CI setup.
 
 ## License
 

@@ -5,6 +5,19 @@ All notable changes to LocSuite I2 Migrator are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 10.12.2026
+
+### Changed
+
+- **Redesigned `Planned actions` preview** — grouped preview items by category (`LOCALES`, `TABLES`, `ENTRIES`, `COMPONENTS`, `C# REFERENCES`) with filter pills, 50-row pagination, clean action badges, and expandable item details.
+- **4-step workflow polish** — added one-click `Find I2 sources` discovery, live stale-preview warning reasons, aligned option toggle rows, and dark/light Editor theme polish.
+- **Unity 6.7 LTS compatibility** — resolved Unity 6.7 LTS (`6000.7.0f1`) `UAL0010`/`UAL0013` diagnostics and `com.unity.localization@2.0.0` SmartFormat `CS0618` deprecation warnings while preserving compatibility back to Unity `6000.0`.
+- **Documentation & media** — refreshed dark-mode workflow screenshots and animated preview GIF (`docs/media/workflow-demo.gif`) and removed internal release drafts.
+
+### Verification
+
+- **392 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings across **6000.0.85f2**, **6000.3.11f1**, and **6000.7.0f1** LTS in GitHub Actions CI.
+
 ## [1.0.0] - 09.12.2026
 
 First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only Unity 6 tool that migrates I2 Localization content to Unity's official Localization package (`com.unity.localization`).
@@ -33,4 +46,5 @@ First stable release of LocSuite I2 Migrator: a free, MIT-licensed, Editor-only 
 - **388 NUnit EditMode tests** (plus **294 pure-C# NUnit tests** via `scripts/run-pure-csharp-tests.ps1`), 0 failures, 0 compiler warnings, 0 package warnings (fresh-project runs emit upstream `com.unity.localization` 1.5.14 Addressables `OnlyHash` log warnings).
 - Verified in Unity batchmode on Editor versions **6000.0.85f2**, **6000.3.11f1**, and **6000.6.8f1** (declared support floor: Unity **6000.0**+).
 
+[1.1.0]: https://github.com/jan-bures/locsuite-i2-migrator/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/jan-bures/locsuite-i2-migrator/releases/tag/v1.0.0
