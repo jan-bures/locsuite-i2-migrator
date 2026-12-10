@@ -19,8 +19,8 @@ Part of **LocSuite** by [Jan Bureš](https://janbures.dev).
 | | |
 |---|---|
 | **Unity support floor** | Unity **6000.0** or later (`"unity": "6000.0"`) |
-| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.6.8f1` (batchmode NUnit EditMode suite, zero compiler or package warnings) |
-| **Dependencies** | `com.unity.localization` 1.5.14, `com.unity.ugui` 2.0.0 |
+| **Verified Editor versions** | `6000.0.85f2`, `6000.3.11f1`, and `6000.7.0f1` LTS (batchmode NUnit EditMode suite, zero compiler or package warnings) |
+| **Dependencies** | `com.unity.localization` 1.5.14+, `com.unity.ugui` 2.0.0 |
 
 > The package declares a `6000.0` floor and is verified on the three Editor versions listed above. Other 6.x patch releases may work but are untested.
 

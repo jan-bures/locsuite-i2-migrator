@@ -1,6 +1,6 @@
 {
   "name": "dev.janbures.locsuite.i2-migrator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "LocSuite I2 Migrator",
   "description": "Free MIT Unity 6 Editor tool to migrate I2 Localization assets, CSV exports, and scene/prefab bindings to Unity Localization (com.unity.localization).",
   "unity": "6000.0",

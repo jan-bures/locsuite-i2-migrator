@@ -1,19 +1,19 @@
 <#
 .SYNOPSIS
-    Static release-candidate gate for LocSuite I2 Migrator v1.0.0.
+    Static release-candidate gate for LocSuite I2 Migrator.
 
 .DESCRIPTION
-    Read-only verification of everything needed for the v1.0.0 technical
-    release candidate: package metadata, changelog/license parity, required
-    docs and media, Editor-only asmdef hygiene, banned-pattern scans, Unity
-    .meta file coverage/LF/GUID checks, and a clean git working tree.
+    Read-only verification of everything needed for a clean release
+    candidate: package metadata, changelog/license parity, required docs and
+    media, Editor-only asmdef hygiene, banned-pattern scans, Unity .meta file
+    coverage/LF/GUID checks, and a clean git working tree.
 
     Fails with a non-zero exit code if ANY check fails.
 
     Pass -AllowDirty to skip the clean-git-status check (useful while
     iterating). Pass -RunUnityMatrix to additionally invoke
     scripts/run-unity-tests.ps1 across Unity 6000.0.85f2, 6000.3.11f1,
-    and 6000.6.8f1 (enforcing 0 failures, 0 compiler errors/warnings,
+    and 6000.7.0f1 (enforcing 0 failures, 0 compiler errors/warnings,
     and 0 package warnings).
 
 .EXAMPLE
@@ -84,13 +84,15 @@ function Get-MetaGuid {
 # ---------------------------------------------------------------------------
 $pkgOk = $false
 $pkgDetail = ""
+$pkgVersion = "unknown"
 try {
     if (-not (Test-PathSafe $packageJsonPath)) {
         $pkgDetail = "package.json not found at $packageJsonPath"
     } else {
         $pkg = Get-Content -LiteralPath $packageJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pkgVersion = [string]$pkg.version
         $problems = New-Object System.Collections.Generic.List[string]
-        if ($pkg.version -ne "1.0.0") { $problems.Add("version='$($pkg.version)'") }
+        if ($pkgVersion -notmatch '^\d+\.\d+\.\d+$') { $problems.Add("version='$pkgVersion' (expected x.y.z)") }
         if ($pkg.unity -ne "6000.0") { $problems.Add("unity='$($pkg.unity)'") }
         if ($pkg.license -ne "MIT") { $problems.Add("license='$($pkg.license)'") }
         if ($null -eq $pkg.dependencies -or $pkg.dependencies.'com.unity.localization' -ne "1.5.14") {
@@ -100,7 +102,7 @@ try {
             $pkgDetail = ($problems -join "; ")
         } else {
             $pkgOk = $true
-            $pkgDetail = "version=1.0.0 unity=6000.0 license=MIT localization=1.5.14"
+            $pkgDetail = "version=$pkgVersion unity=6000.0 license=MIT localization=1.5.14"
         }
     }
 } catch {
@@ -124,21 +126,22 @@ Add-Check -Name "required files exist (CHANGELOG x2, LICENSE x2)" `
 
 $changelogOk = $false
 $changelogDetail = ""
-if ($missingReq.Count -eq 0) {
+if ($missingReq.Count -eq 0 -and $pkgVersion -match '^\d+\.\d+\.\d+$') {
     $rootCl = Get-NormalizedText -Path (Join-Path $repoRoot "CHANGELOG.md")
     $pkgCl = Get-NormalizedText -Path (Join-Path $packageDir "CHANGELOG.md")
-    if ($rootCl -match '1\.0\.0' -and $pkgCl -match '1\.0\.0' -and $rootCl -eq $pkgCl) {
+    $escapedVersion = [regex]::Escape($pkgVersion)
+    if ($rootCl -match $escapedVersion -and $pkgCl -match $escapedVersion -and $rootCl -eq $pkgCl) {
         $changelogOk = $true
-        $changelogDetail = "both CHANGELOG.md files mention 1.0.0 and match (normalized)"
+        $changelogDetail = "both CHANGELOG.md files mention $pkgVersion and match (normalized)"
     } elseif ($rootCl -ne $pkgCl) {
         $changelogDetail = "root and package CHANGELOG.md differ after normalization"
     } else {
-        $changelogDetail = "one or both CHANGELOG.md files do not mention 1.0.0"
+        $changelogDetail = "one or both CHANGELOG.md files do not mention $pkgVersion"
     }
 } else {
-    $changelogDetail = "skipped - required files missing"
+    $changelogDetail = "skipped - required files missing or invalid package version"
 }
-Add-Check -Name "CHANGELOG.md mentions 1.0.0 and matches (root + package)" -Passed $changelogOk -Detail $changelogDetail
+Add-Check -Name "CHANGELOG.md matches package version and stays in sync (root + package)" -Passed $changelogOk -Detail $changelogDetail
 
 $licenseOk = $false
 $licenseDetail = ""
@@ -162,9 +165,7 @@ Add-Check -Name "LICENSE MIT parity (root vs package)" -Passed $licenseOk -Detai
 $requiredDocs = @(
     "docs\getting-started.md",
     "docs\architecture.md",
-    "docs\release\v1.0.0-release-notes.md",
-    "docs\release\asset-store-listing-draft.md",
-    "docs\release\publisher-onboarding-checklist.md",
+    "docs\ci-compatibility.md",
     "docs\media\workflow-demo.gif",
     "docs\media\editor-window-source.png",
     "docs\media\editor-window-preview.png",
@@ -342,7 +343,7 @@ if ($AllowDirty) {
 # Print results table
 # ---------------------------------------------------------------------------
 Write-Host ""
-Write-Host "=== LocSuite I2 Migrator v1.0.0 Release-Candidate Gate ===" -ForegroundColor Cyan
+Write-Host ("=== LocSuite I2 Migrator v{0} Release-Candidate Gate ===" -f $pkgVersion) -ForegroundColor Cyan
 Write-Host ("Repo: {0}" -f $repoRoot)
 Write-Host ""
 
@@ -362,12 +363,12 @@ foreach ($row in $results) {
 $unityOk = $true
 if ($RunUnityMatrix) {
     Write-Host ""
-    Write-Host "=== Unity test matrix (6000.0.85f2, 6000.3.11f1, 6000.6.8f1) ===" -ForegroundColor Cyan
+    Write-Host "=== Unity test matrix (6000.0.85f2, 6000.3.11f1, 6000.7.0f1) ===" -ForegroundColor Cyan
     $testScript = Join-Path $repoRoot "scripts\run-unity-tests.ps1"
     & powershell -NoProfile -ExecutionPolicy Bypass -File $testScript `
-        -UnityVersions "6000.0.85f2,6000.3.11f1,6000.6.8f1"
+        -UnityVersions "6000.0.85f2,6000.3.11f1,6000.7.0f1"
     $unityOk = ($LASTEXITCODE -eq 0)
-    Add-Check -Name "Unity EditMode matrix (6000.0.85f2 + 6000.3.11f1 + 6000.6.8f1, 0 compiler/package warnings)" `
+    Add-Check -Name "Unity EditMode matrix (6000.0.85f2 + 6000.3.11f1 + 6000.7.0f1, 0 compiler/package warnings)" `
         -Passed $unityOk -Detail "run-unity-tests.ps1 exit code $LASTEXITCODE"
     Write-Host ""
     Write-Host "=== Final results (incl. Unity matrix) ===" -ForegroundColor Cyan
