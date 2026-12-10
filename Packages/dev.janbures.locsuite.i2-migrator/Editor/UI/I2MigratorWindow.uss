@@ -561,16 +561,24 @@ Label {
     border-left-color: rgb(60, 134, 82);
 }
 
-.locsuite-theme-dark .locsuite-state-warning,
-.locsuite-theme-dark .locsuite-state-no-change {
+.locsuite-theme-dark .locsuite-state-warning {
     background-color: rgb(62, 52, 35);
     border-left-color: rgb(224, 166, 55);
 }
 
-.locsuite-theme-light .locsuite-state-warning,
-.locsuite-theme-light .locsuite-state-no-change {
+.locsuite-theme-light .locsuite-state-warning {
     background-color: rgb(244, 229, 196);
     border-left-color: rgb(168, 115, 20);
+}
+
+.locsuite-theme-dark .locsuite-state-no-change {
+    background-color: rgb(42, 49, 59);
+    border-left-color: rgb(104, 152, 204);
+}
+
+.locsuite-theme-light .locsuite-state-no-change {
+    background-color: rgb(225, 234, 244);
+    border-left-color: rgb(62, 114, 174);
 }
 
 .locsuite-theme-dark .locsuite-state-error {
@@ -584,8 +592,8 @@ Label {
 }
 
 .locsuite-list-scroll {
-    min-height: 54px;
-    max-height: 150px;
+    min-height: 0;
+    max-height: 160px;
     margin-top: 6px;
     border-left-width: 1px;
     border-right-width: 1px;
@@ -652,9 +660,20 @@ Label {
 }
 
 .locsuite-remove-row-button {
-    width: 28px;
-    min-width: 28px;
-    margin-left: 5px;
+    min-width: 60px;
+    height: 22px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin-left: 4px;
+    flex-shrink: 0;
+}
+
+.locsuite-source-order-button {
+    min-width: 44px;
+    height: 22px;
+    padding-left: 6px;
+    padding-right: 6px;
+    margin-left: 4px;
     flex-shrink: 0;
 }
 
@@ -889,7 +908,8 @@ Label {
 
 .locsuite-severity-badge {
     align-self: flex-start;
-    margin-bottom: 4px;
+    margin-bottom: 0;
+    margin-right: 6px;
     padding-left: 6px;
     padding-right: 6px;
     padding-top: 2px;
@@ -897,6 +917,7 @@ Label {
     border-radius: 8px;
     font-size: 9px;
     -unity-font-style: bold;
+    flex-shrink: 0;
 }
 
 .locsuite-theme-dark .locsuite-severity-badge {
@@ -907,6 +928,517 @@ Label {
 .locsuite-theme-light .locsuite-severity-badge {
     background-color: rgb(210, 210, 210);
     color: rgb(40, 40, 40);
+}
+
+.locsuite-header-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.locsuite-header-actions .locsuite-header-action-button {
+    margin-left: 6px;
+}
+
+.locsuite-feedback-text {
+    margin-top: 4px;
+    margin-bottom: 2px;
+    font-size: 11px;
+    white-space: normal;
+}
+
+.locsuite-theme-dark .locsuite-feedback-text {
+    color: rgb(138, 212, 160);
+}
+
+.locsuite-theme-light .locsuite-feedback-text {
+    color: rgb(32, 114, 58);
+}
+
+.locsuite-discovered-box {
+    margin-top: 6px;
+    margin-bottom: 6px;
+    padding: 8px;
+    border-radius: 4px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    min-width: 0;
+}
+
+.locsuite-theme-dark .locsuite-discovered-box {
+    background-color: rgb(44, 48, 54);
+    border-left-color: rgb(74, 86, 102);
+    border-right-color: rgb(74, 86, 102);
+    border-top-color: rgb(74, 86, 102);
+    border-bottom-color: rgb(74, 86, 102);
+}
+
+.locsuite-theme-light .locsuite-discovered-box {
+    background-color: rgb(235, 240, 246);
+    border-left-color: rgb(168, 182, 198);
+    border-right-color: rgb(168, 182, 198);
+    border-top-color: rgb(168, 182, 198);
+    border-bottom-color: rgb(168, 182, 198);
+}
+
+.locsuite-discovered-row {
+    flex-direction: row;
+    align-items: center;
+    min-height: 24px;
+    margin-top: 4px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-banner-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.locsuite-banner-actions > Button {
+    margin-right: 6px;
+    margin-bottom: 2px;
+}
+
+.locsuite-summary-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-left: -4px;
+    margin-right: -4px;
+    margin-bottom: 6px;
+    min-width: 0;
+}
+
+.locsuite-summary-tile {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 112px;
+    min-width: 100px;
+    margin: 4px;
+    padding: 8px;
+    border-radius: 4px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+}
+
+.locsuite-theme-dark .locsuite-summary-tile {
+    background-color: rgb(48, 48, 48);
+    border-left-color: rgb(72, 72, 72);
+    border-right-color: rgb(72, 72, 72);
+    border-top-color: rgb(72, 72, 72);
+    border-bottom-color: rgb(72, 72, 72);
+}
+
+.locsuite-theme-light .locsuite-summary-tile {
+    background-color: rgb(236, 236, 236);
+    border-left-color: rgb(186, 186, 186);
+    border-right-color: rgb(186, 186, 186);
+    border-top-color: rgb(186, 186, 186);
+    border-bottom-color: rgb(186, 186, 186);
+}
+
+.locsuite-theme-dark .locsuite-summary-tile-active {
+    background-color: rgb(42, 54, 68);
+    border-left-color: rgb(88, 142, 198);
+    border-right-color: rgb(88, 142, 198);
+    border-top-color: rgb(88, 142, 198);
+    border-bottom-color: rgb(88, 142, 198);
+}
+
+.locsuite-theme-light .locsuite-summary-tile-active {
+    background-color: rgb(225, 236, 248);
+    border-left-color: rgb(72, 126, 184);
+    border-right-color: rgb(72, 126, 184);
+    border-top-color: rgb(72, 126, 184);
+    border-bottom-color: rgb(72, 126, 184);
+}
+
+.locsuite-theme-dark .locsuite-summary-tile-warn {
+    background-color: rgb(62, 52, 36);
+    border-left-color: rgb(212, 158, 56);
+    border-right-color: rgb(212, 158, 56);
+    border-top-color: rgb(212, 158, 56);
+    border-bottom-color: rgb(212, 158, 56);
+}
+
+.locsuite-theme-light .locsuite-summary-tile-warn {
+    background-color: rgb(246, 233, 204);
+    border-left-color: rgb(172, 118, 22);
+    border-right-color: rgb(172, 118, 22);
+    border-top-color: rgb(172, 118, 22);
+    border-bottom-color: rgb(172, 118, 22);
+}
+
+.locsuite-summary-tile-muted {
+    opacity: 0.72;
+}
+
+.locsuite-summary-tile-label {
+    font-size: 10px;
+    opacity: 0.78;
+    margin-bottom: 2px;
+    white-space: normal;
+}
+
+.locsuite-summary-tile-value {
+    font-size: 18px;
+    -unity-font-style: bold;
+    margin-bottom: 2px;
+    white-space: normal;
+}
+
+.locsuite-summary-tile-detail {
+    font-size: 10px;
+    opacity: 0.86;
+    white-space: normal;
+}
+
+.locsuite-planned-actions-view {
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.locsuite-filter-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+    min-width: 0;
+}
+
+.locsuite-filter-pill {
+    min-height: 22px;
+    margin-right: 5px;
+    margin-bottom: 4px;
+    padding-left: 9px;
+    padding-right: 9px;
+    border-radius: 11px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    font-size: 11px;
+}
+
+.locsuite-theme-dark .locsuite-filter-pill {
+    background-color: rgb(52, 52, 52);
+    border-left-color: rgb(78, 78, 78);
+    border-right-color: rgb(78, 78, 78);
+    border-top-color: rgb(78, 78, 78);
+    border-bottom-color: rgb(78, 78, 78);
+    color: rgb(212, 212, 212);
+}
+
+.locsuite-theme-light .locsuite-filter-pill {
+    background-color: rgb(228, 228, 228);
+    border-left-color: rgb(168, 168, 168);
+    border-right-color: rgb(168, 168, 168);
+    border-top-color: rgb(168, 168, 168);
+    border-bottom-color: rgb(168, 168, 168);
+    color: rgb(46, 46, 46);
+}
+
+.locsuite-theme-dark .locsuite-filter-pill-active {
+    background-color: rgb(54, 93, 138);
+    border-left-color: rgb(95, 145, 200);
+    border-right-color: rgb(95, 145, 200);
+    border-top-color: rgb(95, 145, 200);
+    border-bottom-color: rgb(95, 145, 200);
+    color: rgb(255, 255, 255);
+}
+
+.locsuite-theme-light .locsuite-filter-pill-active {
+    background-color: rgb(76, 128, 188);
+    border-left-color: rgb(48, 95, 148);
+    border-right-color: rgb(48, 95, 148);
+    border-top-color: rgb(48, 95, 148);
+    border-bottom-color: rgb(48, 95, 148);
+    color: rgb(255, 255, 255);
+}
+
+.locsuite-pagination-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border-bottom-width: 1px;
+    min-width: 0;
+}
+
+.locsuite-theme-dark .locsuite-pagination-bar {
+    border-bottom-color: rgb(66, 66, 66);
+}
+
+.locsuite-theme-light .locsuite-pagination-bar {
+    border-bottom-color: rgb(192, 192, 192);
+}
+
+.locsuite-pagination-label {
+    font-size: 11px;
+    opacity: 0.84;
+    white-space: normal;
+    flex-shrink: 1;
+    min-width: 0;
+    margin-right: 8px;
+}
+
+.locsuite-pagination-controls {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.locsuite-compact-button {
+    min-height: 22px;
+    height: 22px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin-left: 4px;
+    font-size: 11px;
+}
+
+.locsuite-action-rows {
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.locsuite-action-group-header {
+    margin-top: 8px;
+    margin-bottom: 4px;
+    font-size: 10px;
+    -unity-font-style: bold;
+    opacity: 0.72;
+    white-space: normal;
+}
+
+.locsuite-action-row {
+    margin-bottom: 4px;
+    padding: 7px 8px;
+    border-radius: 4px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    min-width: 0;
+}
+
+.locsuite-theme-dark .locsuite-action-row {
+    background-color: rgb(45, 45, 45);
+    border-left-color: rgb(64, 64, 64);
+    border-right-color: rgb(64, 64, 64);
+    border-top-color: rgb(64, 64, 64);
+    border-bottom-color: rgb(64, 64, 64);
+}
+
+.locsuite-theme-light .locsuite-action-row {
+    background-color: rgb(246, 246, 246);
+    border-left-color: rgb(196, 196, 196);
+    border-right-color: rgb(196, 196, 196);
+    border-top-color: rgb(196, 196, 196);
+    border-bottom-color: rgb(196, 196, 196);
+}
+
+.locsuite-action-row-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+}
+
+.locsuite-action-badge {
+    padding-left: 7px;
+    padding-right: 7px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    margin-right: 6px;
+    border-radius: 8px;
+    font-size: 10px;
+    -unity-font-style: bold;
+    flex-shrink: 0;
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-create {
+    background-color: rgb(42, 86, 56);
+    color: rgb(214, 246, 224);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-create {
+    background-color: rgb(206, 236, 214);
+    color: rgb(26, 92, 46);
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-update {
+    background-color: rgb(44, 78, 114);
+    color: rgb(214, 234, 255);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-update {
+    background-color: rgb(210, 228, 248);
+    color: rgb(28, 72, 122);
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-neutral {
+    background-color: rgb(66, 66, 66);
+    color: rgb(214, 214, 214);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-neutral {
+    background-color: rgb(216, 216, 216);
+    color: rgb(54, 54, 54);
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-warn {
+    background-color: rgb(104, 78, 30);
+    color: rgb(252, 232, 186);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-warn {
+    background-color: rgb(246, 222, 168);
+    color: rgb(118, 76, 8);
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-skip {
+    background-color: rgb(88, 66, 34);
+    color: rgb(248, 222, 178);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-skip {
+    background-color: rgb(244, 216, 172);
+    color: rgb(120, 72, 14);
+}
+
+.locsuite-theme-dark .locsuite-badge-tone-error {
+    background-color: rgb(110, 46, 42);
+    color: rgb(255, 220, 216);
+}
+
+.locsuite-theme-light .locsuite-badge-tone-error {
+    background-color: rgb(246, 206, 202);
+    color: rgb(146, 28, 22);
+}
+
+.locsuite-action-target {
+    -unity-font-style: bold;
+    font-size: 11px;
+    margin-right: 6px;
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+}
+
+.locsuite-action-context {
+    font-size: 11px;
+    opacity: 0.78;
+    margin-right: 6px;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+}
+
+.locsuite-action-details-toggle {
+    margin-left: auto;
+    min-height: 20px;
+    height: 20px;
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 10px;
+    flex-shrink: 0;
+}
+
+.locsuite-action-preview {
+    margin-top: 3px;
+    font-size: 11px;
+    white-space: normal;
+    min-width: 0;
+}
+
+.locsuite-action-preview-muted {
+    opacity: 0.78;
+}
+
+.locsuite-action-details-panel {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 3px;
+    border-left-width: 2px;
+    min-width: 0;
+}
+
+.locsuite-theme-dark .locsuite-action-details-panel {
+    background-color: rgb(37, 37, 37);
+    border-left-color: rgb(88, 128, 174);
+}
+
+.locsuite-theme-light .locsuite-action-details-panel {
+    background-color: rgb(236, 238, 242);
+    border-left-color: rgb(72, 114, 166);
+}
+
+.locsuite-action-detail-line {
+    font-size: 10px;
+    opacity: 0.88;
+    white-space: normal;
+    min-width: 0;
+    margin-bottom: 2px;
+}
+
+.locsuite-migrate-body {
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.locsuite-inline-card-footer {
+    margin-top: 10px;
+    padding-top: 8px;
+    padding-bottom: 0;
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.locsuite-outcome-headline {
+    font-size: 13px;
+    -unity-font-style: bold;
+    margin-bottom: 6px;
+    white-space: normal;
+}
+
+.locsuite-nested-foldout {
+    margin-top: 8px;
+}
+
+.locsuite-review-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    min-width: 0;
+}
+
+.locsuite-review-header-meta {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.locsuite-review-next-step {
+    margin-top: 4px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    white-space: normal;
 }
 
 TextField,
@@ -920,7 +1452,6 @@ Toggle {
 }
 
 .locsuite-step-scroll .unity-scroller--horizontal,
-.locsuite-list-scroll .unity-scroller--horizontal,
-.locsuite-preview-scroll .unity-scroller--horizontal {
+.locsuite-list-scroll .unity-scroller--horizontal {
     display: none;
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -244,10 +245,15 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(AssetDatabase.FindAssets(string.Empty).Length, Is.EqualTo(assetCountBefore));
             Assert.That(AssetDatabase.IsValidFolder(_tempRoot + "/Generated"), Is.False);
 
-            string summary = window.rootVisualElement.Q<Label>("preview-summary-text").text;
-            StringAssert.Contains("Locales: create", summary);
-            StringAssert.Contains("Entries: add", summary);
-            StringAssert.Contains("Manual review:", summary);
+            VisualElement strip = window.rootVisualElement.Q<VisualElement>("preview-summary-strip");
+            Assert.NotNull(strip);
+            StringAssert.Contains("to create", window.rootVisualElement.Q<Label>("preview-summary-locales-detail").text);
+            StringAssert.Contains("to create", window.rootVisualElement.Q<Label>("preview-summary-tables-detail").text);
+            StringAssert.Contains("to add", window.rootVisualElement.Q<Label>("preview-summary-entries-detail").text);
+
+            string actionsText = CollectAllLabelsText(window.rootVisualElement.Q<VisualElement>("planned-action-rows"));
+            Assert.That(actionsText, Is.Not.Empty);
+            Assert.That(window.rootVisualElement.Q<Label>("planned-action-range-label").text, Does.StartWith("Showing "));
         }
 
         [Test]
@@ -323,11 +329,14 @@ namespace LocSuite.I2Migrator.Editor.Tests
             StringAssert.Contains("migration-report.json", window.LastExecutionResult.JsonReportPath);
             StringAssert.Contains("migration-report.md", window.LastExecutionResult.MarkdownReportPath);
 
+            StringAssert.Contains("Migration applied", window.rootVisualElement.Q<Label>("report-outcome-headline").text);
             string reportSummary = window.rootVisualElement.Q<Label>("report-summary-text").text;
-            StringAssert.Contains("Migration completed without errors", reportSummary);
-            StringAssert.Contains("Applied changes:", reportSummary);
+            StringAssert.Contains("Written changes applied cleanly", reportSummary);
             StringAssert.Contains("Created locale assets", reportSummary);
-            StringAssert.Contains("Reviewed plan counts:", reportSummary);
+            StringAssert.Contains("Table asset files recorded", reportSummary);
+            StringAssert.Contains("Modified entries", reportSummary);
+            Assert.That(window.rootVisualElement.Q<Button>("reveal-report-folder-button").enabledSelf, Is.True);
+            StringAssert.Contains("Reports exported to", window.rootVisualElement.Q<Label>("export-status-label").text);
             Label badge = window.rootVisualElement.Q<Label>("report-status-badge");
             Assert.That(badge.text, Is.EqualTo("Applied with manual review"));
             Assert.That(badge.ClassListContains("locsuite-badge-warning"), Is.True);
@@ -381,20 +390,17 @@ namespace LocSuite.I2Migrator.Editor.Tests
             window.RunDryRunPreview();
 
             Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
-            string actionsText = window.rootVisualElement.Q<Label>("preview-actions-text").text;
-            string summaryText = window.rootVisualElement.Q<Label>("preview-summary-text").text;
+            StringAssert.Contains("skipped", window.rootVisualElement.Q<Label>("preview-summary-entries-detail").text);
+            string actionsText = CollectAllLabelsText(window.rootVisualElement.Q<VisualElement>("planned-action-rows"));
+            StringAssert.Contains("AppleCount", actionsText);
+            StringAssert.Contains("Manual review", actionsText);
             StringAssert.Contains("Skipped · plural review required", actionsText);
-            StringAssert.Contains("skip manual review 1", summaryText);
             Assert.That(window.rootVisualElement.Q<Label>("report-status-badge").text, Is.EqualTo("Dry-run · manual review"));
 
             VisualElement previewReviewList = window.rootVisualElement.Q<VisualElement>("preview-review-list");
-            StringBuilder reviewText = new StringBuilder();
-            foreach (Label label in previewReviewList.Query<Label>().ToList())
-            {
-                reviewText.AppendLine(label.text);
-            }
-
-            StringAssert.Contains("[i2p_One]one item", reviewText.ToString());
+            string reviewText = CollectAllLabelsText(previewReviewList);
+            StringAssert.Contains("[i2p_One]one item", reviewText);
+            StringAssert.Contains("Next step:", reviewText);
 
             window.ApplyReviewedPlan();
             Assert.NotNull(window.LastExecutionResult);
@@ -684,6 +690,16 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 }
             }
 
+            Assert.That(window.rootVisualElement.Q<Button>("find-sources-button").text, Is.EqualTo("Find I2 sources"));
+            Assert.That(window.rootVisualElement.Q<Button>("add-source-path-button").text, Is.EqualTo("Add path"));
+            Assert.NotNull(window.rootVisualElement.Q<VisualElement>("preview-summary-strip"));
+            Assert.NotNull(window.rootVisualElement.Q<VisualElement>("planned-actions-view"));
+            Assert.NotNull(window.rootVisualElement.Q<VisualElement>("migrate-summary-strip"));
+            Assert.NotNull(window.rootVisualElement.Q<VisualElement>("report-summary-strip"));
+            Assert.NotNull(window.rootVisualElement.Q<Button>("preview-jump-review-button"));
+            Assert.NotNull(window.rootVisualElement.Q<Button>("preview-banner-rerun-button"));
+            Assert.NotNull(window.rootVisualElement.Q<Button>("preview-banner-add-source-button"));
+
             Assert.NotNull(window.rootVisualElement.Q<Label>("source-next-status-label"));
             Assert.NotNull(window.rootVisualElement.Q<Label>("preview-next-status-label"));
 
@@ -694,7 +710,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             string[] scrollViews =
             {
                 "source-step-scroll", "preview-step-scroll", "migrate-step-scroll", "report-step-scroll",
-                "source-list-scroll", "preview-actions-scroll", "preview-review-scroll", "report-review-scroll"
+                "source-list-scroll"
             };
             for (int i = 0; i < scrollViews.Length; i++)
             {
@@ -817,10 +833,13 @@ namespace LocSuite.I2Migrator.Editor.Tests
             };
             sourceRow.InvokeBrowse();
             Assert.That(capturedFilter, Is.EqualTo("asset,prefab,unity,csv,tsv,txt"));
-            Assert.That(sourceRow.TextField.value, Is.EqualTo(_csvSourcePath));
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(1), "Picking a valid source via Browse must add it immediately.");
+            Assert.That(window.SourcePaths[0], Is.EqualTo(_csvSourcePath));
+            Assert.That(sourceRow.TextField.value, Is.Empty);
 
+            sourceRow.TextField.value = _tsvSourcePath;
             SendClick(window.rootVisualElement.Q<Button>("add-source-path-button"));
-            Assert.That(window.SourcePaths.Count, Is.EqualTo(1), "Browse fills the field and the adjacent Add button appends it to the ordered list.");
+            Assert.That(window.SourcePaths.Count, Is.EqualTo(2), "Manual entry plus Add path appends the second source.");
             Assert.That(sourceRow.TextField.value, Is.Empty);
 
             sourceRow.TextField.value = "Assets/Pasted/Source.csv";
@@ -872,7 +891,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.NotNull(objectField);
             Assert.That(objectField.objectType, Is.EqualTo(typeof(UnityEngine.Object)));
             Assert.That(objectField.allowSceneObjects, Is.False);
-            Assert.That(objectField.label, Is.EqualTo("Pick project asset"));
+            Assert.That(objectField.label, Is.EqualTo("Add from Project"));
 
             string csvAssetPath = _tempRoot + "/object-source.csv";
             File.WriteAllText(FullPath(csvAssetPath), "Key,English [en]\nUI/Object,Object value\n");
@@ -1044,6 +1063,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             Assert.That(window.ActiveStepIndex, Is.EqualTo(2));
             StringAssert.Contains("Sources: 1", window.rootVisualElement.Q<Label>("migrate-plan-summary-text").text);
             StringAssert.Contains("Safe mode", window.rootVisualElement.Q<Label>("migrate-destructive-indicator").text);
+            Assert.That(window.rootVisualElement.Q<VisualElement>("migrate-body-container").style.display.value, Is.EqualTo(DisplayStyle.Flex));
             Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.True);
 
             Toggle convert = window.rootVisualElement.Q<Toggle>("convert-parameters-toggle");
@@ -1051,6 +1071,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
             window.RefreshWorkflowStateForTests();
             Assert.That(window.IsPreviewCurrent(), Is.False);
             Assert.That(window.ApplyReviewedPlanButton.enabledSelf, Is.False);
+            Assert.That(window.rootVisualElement.Q<VisualElement>("migrate-body-container").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(window.rootVisualElement.Q<VisualElement>("migrate-stale-warning").style.display.value, Is.EqualTo(DisplayStyle.Flex));
             StringAssert.Contains("changed after the preview", window.rootVisualElement.Q<Label>("preview-freshness-details").text);
 
@@ -1112,7 +1133,7 @@ namespace LocSuite.I2Migrator.Editor.Tests
                 ", entries add " + window.LastDryRunResult.Plan.Summary.EntriesAdd +
                 ", entries update " + window.LastDryRunResult.Plan.Summary.EntriesUpdate +
                 ", components " + window.LastDryRunResult.Plan.Summary.ComponentsMigrate);
-            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("No changes planned"));
+            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("No translation or component changes planned"));
         }
 
         [Test]
@@ -1139,21 +1160,29 @@ namespace LocSuite.I2Migrator.Editor.Tests
         {
             I2MigratorWindow window = OpenWindow();
             Button export = window.rootVisualElement.Q<Button>("export-reports-button");
+            Button reveal = window.rootVisualElement.Q<Button>("reveal-report-folder-button");
             Assert.That(export.enabledSelf, Is.False);
+            Assert.That(reveal.enabledSelf, Is.False, "Reveal report folder must stay disabled before any report files are written.");
             StringAssert.Contains("dry-run preview", window.rootVisualElement.Q<Label>("export-status-label").text);
             Assert.NotNull(window.rootVisualElement.Q<VisualElement>("report-kpi-banner"));
             Assert.NotNull(window.rootVisualElement.Q<Button>("report-view-preview-button"));
-            Assert.NotNull(window.rootVisualElement.Q<Button>("reveal-report-folder-button"));
+            Assert.NotNull(reveal);
 
             ConfigureWindow(window);
             window.AddSourcePathForTests(_csvSourcePath);
             window.RunDryRunPreview();
             Assert.That(export.enabledSelf, Is.True);
+            Assert.That(reveal.enabledSelf, Is.False, "Dry-run preview alone must not enable Reveal report folder until files exist.");
+            Assert.That(window.rootVisualElement.Q<Label>("export-status-label").text, Is.EqualTo("Reports ready to export."));
             Assert.That(window.rootVisualElement.Q<Label>("report-kpi-run-value").text, Is.EqualTo("Dry-run"));
             StringAssert.Contains("new", window.rootVisualElement.Q<Label>("report-kpi-locales-value").text);
             Assert.That(window.rootVisualElement.Q<VisualElement>("report-error-banner").style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(window.rootVisualElement.Q<Foldout>("report-reviewed-plan-foldout").value, Is.False);
 
             window.SetStepForTests(3);
+            Assert.That(window.ExportReports(), Is.True);
+            Assert.That(reveal.enabledSelf, Is.True);
+            StringAssert.Contains("Reports exported to", window.rootVisualElement.Q<Label>("export-status-label").text);
             SendClick(window.rootVisualElement.Q<Button>("report-view-preview-button"));
             Assert.That(window.ActiveStepIndex, Is.EqualTo(1));
             SendClick(window.rootVisualElement.Q<Button>("step-report-button"));
@@ -1161,6 +1190,170 @@ namespace LocSuite.I2Migrator.Editor.Tests
             SendClick(window.rootVisualElement.Q<Button>("report-back-source-button"));
             Assert.That(window.ActiveStepIndex, Is.EqualTo(0));
             Assert.That(window.SourcePaths.Count, Is.EqualTo(1), "Back navigation must preserve the configured sources.");
+        }
+
+        [Test]
+        public void PendingSourceDraft_BlocksPreviewEvenWhenExistingSourceAdded()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            Button nextPreview = window.rootVisualElement.Q<Button>("source-next-preview-button");
+            Assert.That(nextPreview.enabledSelf, Is.True);
+
+            TextField manualField = window.rootVisualElement.Q<TextField>("manual-source-path-field");
+            manualField.value = "Assets/Pending/DraftSource.csv";
+            window.RefreshWorkflowStateForTests();
+
+            Assert.That(nextPreview.enabledSelf, Is.False, "An unadded draft in the source input must block Preview until added or cleared.");
+            StringAssert.Contains("Add", window.rootVisualElement.Q<Label>("source-inline-error").text);
+            StringAssert.Contains("Add", window.rootVisualElement.Q<Label>("source-next-status-label").text);
+
+            manualField.value = string.Empty;
+            window.RefreshWorkflowStateForTests();
+            Assert.That(nextPreview.enabledSelf, Is.True);
+            Assert.That(window.rootVisualElement.Q<Label>("source-inline-error").text, Is.Empty);
+        }
+
+        [Test]
+        public void SourceReorder_UpDownButtonsInvalidatePreview_AndUpdateLiveBannerWithExactReason()
+        {
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(_csvSourcePath), Is.True);
+            Assert.That(window.AddSourcePathForTests(_tsvSourcePath), Is.True);
+            window.RunDryRunPreview();
+            window.SetStepForTests(1);
+
+            Assert.That(window.IsPreviewCurrent(), Is.True);
+            Button downButton = window.rootVisualElement.Q<Button>("move-source-down-button-0");
+            Assert.NotNull(downButton);
+            SendClick(downButton);
+
+            Assert.That(window.SourcePaths[0], Is.EqualTo(_tsvSourcePath));
+            Assert.That(window.SourcePaths[1], Is.EqualTo(_csvSourcePath));
+            Assert.That(window.IsPreviewCurrent(), Is.False);
+            Assert.That(window.rootVisualElement.Q<Label>("preview-state-title").text, Is.EqualTo("Project changed since preview"));
+            Assert.That(window.rootVisualElement.Q<Label>("preview-freshness-details").text, Is.EqualTo("The ordered I2 source list changed after the preview."));
+            Assert.That(window.rootVisualElement.Q<Button>("preview-banner-rerun-button").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [Test]
+        public void FindI2Sources_DiscoversSyntheticSourcesWithoutMutatingAssets_AndAllowsOneClickAdd()
+        {
+            string discoveredCsvPath = _tempRoot + "/LanguageSource_Discovered.csv";
+            File.WriteAllText(
+                FullPath(discoveredCsvPath),
+                "Key,Type,Desc,English [en]\nUI/Found,Text,Found,Found value\n",
+                new UTF8Encoding(false));
+            AssetDatabase.Refresh();
+            int assetCountBefore = AssetDatabase.FindAssets(string.Empty).Length;
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            SendClick(window.rootVisualElement.Q<Button>("find-sources-button"));
+
+            Assert.That(AssetDatabase.FindAssets(string.Empty).Length, Is.EqualTo(assetCountBefore));
+            VisualElement discoveredContainer = window.rootVisualElement.Q<VisualElement>("source-discovered-container");
+            Assert.That(discoveredContainer.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            StringAssert.Contains("LanguageSource_Discovered.csv", CollectAllLabelsText(discoveredContainer));
+
+            Button addDiscovered = null;
+            foreach (Button btn in discoveredContainer.Query<Button>().ToList())
+            {
+                if (btn.text == "Add" && btn.parent != null && CollectAllLabelsText(btn.parent).Contains("LanguageSource_Discovered.csv"))
+                {
+                    addDiscovered = btn;
+                    break;
+                }
+            }
+
+            Assert.NotNull(addDiscovered, "Expected an Add button next to the discovered synthetic CSV source.");
+            SendClick(addDiscovered);
+            Assert.That(new List<string>(window.SourcePaths).Contains(discoveredCsvPath), Is.True);
+        }
+
+        [Test]
+        public void PlannedActionsView_FiltersPaginatesAt50Rows_HidesRawEnums_AndLazilyExpandsDetails()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "LocSuiteUiPaging_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            _extraTempDirectories.Add(tempDir);
+            string largeCsvPath = Path.Combine(tempDir, "large_65_entries.csv").Replace('\\', '/');
+            StringBuilder csv = new StringBuilder();
+            csv.AppendLine("Key,Type,Desc,English [en],Japanese [ja]");
+            csv.AppendLine("UI/Gold,Text,Currency,\"Gold: {[GOLD]}\",\"Gold: {[GOLD]}\"");
+            for (int i = 1; i <= 64; i++)
+            {
+                csv.AppendLine("UI/Item_" + i.ToString("D2", CultureInfo.InvariantCulture) + ",Text,Item,Item " + i + ",Item " + i);
+            }
+
+            File.WriteAllText(largeCsvPath, csv.ToString(), new UTF8Encoding(false));
+
+            I2MigratorWindow window = OpenWindow();
+            ConfigureWindow(window);
+            Assert.That(window.AddSourcePathForTests(largeCsvPath), Is.True);
+            window.RunDryRunPreview();
+            window.SetStepForTests(1);
+
+            Assert.That(window.LastDryRunResult.Succeeded, Is.True, string.Join("\n", window.LastDryRunResult.Errors));
+            VisualElement rows = window.rootVisualElement.Q<VisualElement>("planned-action-rows");
+            Label rangeLabel = window.rootVisualElement.Q<Label>("planned-action-range-label");
+            Button prevButton = window.rootVisualElement.Q<Button>("planned-action-prev-button");
+            Button nextButton = window.rootVisualElement.Q<Button>("planned-action-next-button");
+            Button exportFullButton = window.rootVisualElement.Q<Button>("planned-action-export-button");
+            Assert.That(rangeLabel.text, Does.StartWith("Showing 1-50 of "));
+            Assert.That(prevButton.enabledSelf, Is.False);
+            Assert.That(nextButton.enabledSelf, Is.True);
+            Assert.That(exportFullButton.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+
+            Button entriesFilter = window.rootVisualElement.Q<Button>("filter-entries-button");
+            SendClick(entriesFilter);
+            Assert.That(entriesFilter.ClassListContains("locsuite-filter-pill-active"), Is.True);
+            Assert.That(rangeLabel.text, Is.EqualTo("Showing 1-50 of 130"));
+            Assert.That(rows.childCount, Is.EqualTo(50));
+
+            string pageOneText = CollectAllLabelsText(rows);
+            string[] forbiddenRawEnums = { "SkipManualReview", "SkipExisting", "SkipUnsupportedType", "SkipDisabled", "AlreadyMigrated" };
+            for (int i = 0; i < forbiddenRawEnums.Length; i++)
+            {
+                Assert.That(pageOneText.Contains(forbiddenRawEnums[i]), Is.False,
+                    "PlannedActionsView must not expose raw enum string '" + forbiddenRawEnums[i] + "'.");
+            }
+
+            Button detailsButton = null;
+            foreach (Button btn in rows.Query<Button>(className: "locsuite-action-details-toggle").ToList())
+            {
+                if (btn.text == "Details" && btn.parent != null && btn.parent.parent != null && CollectAllLabelsText(btn.parent.parent).Contains("Gold"))
+                {
+                    detailsButton = btn;
+                    break;
+                }
+            }
+
+            Assert.NotNull(detailsButton, "Smart String row must expose a lazy Details button.");
+            VisualElement detailsPanel = detailsButton.parent.parent.Q(className: "locsuite-action-details-panel");
+            Assert.NotNull(detailsPanel);
+            Assert.That(detailsPanel.style.display.value, Is.EqualTo(DisplayStyle.None), "Details panel must start collapsed.");
+            Assert.That(detailsPanel.childCount, Is.EqualTo(0), "Details labels must be built lazily on first expand.");
+
+            SendClick(detailsButton);
+            Assert.That(detailsButton.text, Is.EqualTo("Hide details"));
+            Assert.That(detailsPanel.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(detailsPanel.childCount, Is.GreaterThan(0));
+            StringAssert.Contains("{[GOLD]}", CollectAllLabelsText(detailsPanel));
+
+            SendClick(nextButton);
+            Assert.That(rangeLabel.text, Is.EqualTo("Showing 51-100 of 130"));
+            Assert.That(rows.childCount, Is.EqualTo(50));
+            Assert.That(prevButton.enabledSelf, Is.True);
+            Assert.That(nextButton.enabledSelf, Is.True);
+
+            SendClick(nextButton);
+            Assert.That(rangeLabel.text, Is.EqualTo("Showing 101-130 of 130"));
+            Assert.That(rows.childCount, Is.EqualTo(30));
+            Assert.That(prevButton.enabledSelf, Is.True);
+            Assert.That(nextButton.enabledSelf, Is.False);
         }
 
         private I2MigratorWindow OpenWindow()
@@ -1222,6 +1415,32 @@ namespace LocSuite.I2Migrator.Editor.Tests
             {
                 CollectLabels(root[i], labels);
             }
+        }
+
+        private static string CollectAllLabelsText(VisualElement root)
+        {
+            if (root == null)
+            {
+                return string.Empty;
+            }
+
+            List<Label> labels = new List<Label>();
+            CollectLabels(root, labels);
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < labels.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(labels[i].text))
+                {
+                    if (builder.Length > 0)
+                    {
+                        builder.Append('\n');
+                    }
+
+                    builder.Append(labels[i].text);
+                }
+            }
+
+            return builder.ToString();
         }
 
         private static bool HasDescendantWithClass(VisualElement root, string className)
