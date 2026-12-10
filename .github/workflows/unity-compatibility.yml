@@ -225,6 +225,7 @@ jobs:
         id: unity-tests
         uses: game-ci/unity-test-runner@v4
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -248,6 +249,7 @@ jobs:
           testMode: editmode
           artifactsPath: artifacts
           checkName: EditMode Tests (${{ matrix.version }})
+          cliVersion: ${{ vars.GAMECI_CLI_VERSION || 'v0.1.77' }}
 
       - name: Headless CLI smoke (dry-run + report on synthetic fixture)
         shell: bash
@@ -267,7 +269,7 @@ jobs:
           # EXIT trap is installed BEFORE activation (best-effort, || true -
           # see docs/ci-compatibility.md). Secret values are never echoed.
           # UNVERIFIED on hosted runners - see docs/ci-compatibility.md.
-          docker run --rm \
+          docker run --rm --shm-size=1025m \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
@@ -545,7 +547,7 @@ jobs:
           # Same license handling as the headless CLI smoke: .ulf file for
           # personal licenses; -serial activation + EXIT-trap seat return
           # for Pro. Secret values are never echoed.
-          docker run --rm \
+          docker run --rm --shm-size=1025m \
             -v "$CI_PROJECT_DIR:/project" -w /project \
             -e UNITY_LICENSE -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             "$IMAGE" bash -lc '
